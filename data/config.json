@@ -1,0 +1,22 @@
+{
+  "midi": {
+    "channel": 1,
+    "cc": 11
+  },
+  "buttons": {
+    "right": "upDown",
+    "left": "randomJumps"
+  },
+  "sequences": {
+    "upDown": [
+      { "jump": 0 },
+      { "ramp": 127, "ms": 1000 },
+      { "ramp": 0, "ms": 1000 }
+    ],
+    "randomJumps": [
+      { "jump": [5, 122], "hold": 250, "count": [2, 4] },
+      { "ramp": 127, "rate": 127 },
+      { "ramp": 0, "ms": 1000 }
+    ]
+  }
+}

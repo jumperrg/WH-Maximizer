@@ -1,0 +1,19 @@
+#pragma once
+#include <Arduino.h>
+#include <ArduinoJson.h>
+
+// Config = { "midi": { "channel": 1..16, "cc": 0..127 },
+//            "buttons": { "<button>": "<sequence>" }, "sequences": { "<sequence>": [ steps ] } }
+// Loaded from /config.json on LittleFS; falls back to data/config.json embedded in the firmware.
+
+void configBegin ();
+// merges "midi" / "buttons" / "sequences" entries from json into the config (a null value removes an entry),
+// validates the result, applies it and saves it to flash
+bool configMerge (const char *json, String &error);
+void configRestoreDefault ();
+void configPrint (Print &out);
+
+JsonArrayConst configSequence (const char *name);      // null array if it does not exist
+const char *configButtonSequence (const char *button); // nullptr if the button is not mapped
+int configMidiChannel ();                              // 1..16
+int configMidiCC ();                                   // 0..127

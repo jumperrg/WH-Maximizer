@@ -4,7 +4,9 @@ import { DevicePreview } from './components/DevicePreview';
 import { Envelope } from './components/Envelope';
 import { DiceIcon, NumberInput } from './components/inputs';
 import { StepEditor } from './components/StepEditor';
+import { WifiCard } from './components/WifiCard';
 import { formatConfig } from './format';
+import { DeviceStatus, HttpDevice } from './http';
 import { buildKeyframes, isRange, Keyframe, seededRng, validateConfig, valueAt } from './sequence';
 import { DeviceSerial, serialSupported } from './serial';
 import { uniqueName } from './steps';
@@ -33,6 +35,21 @@ function fitWindow(keyframes: Keyframe[] | null) {
 }
 
 const hasRandom = (steps: Step[]) => steps.some((s) => Object.values(s).some(isRange));
+
+const STATUS_POLL_MS = 1500;
+
+/** the board's web server: the page's own server, or ?device=<ip> (for the dev server) */
+function deviceBase() {
+  const host = new URLSearchParams(location.search).get('device');
+  return host ? (host.startsWith('http') ? host : `http://${host}`) : '';
+}
+
+/** what Read / Send / Play need, implemented by DeviceSerial (USB) and HttpDevice (Wi-Fi) */
+interface Device {
+  readConfig(): Promise<Config>;
+  writeConfig(config: Config): Promise<void>;
+  play(name: string): Promise<void>;
+}
 
 interface Playback {
   sequence: string;
@@ -63,6 +80,9 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [log, setLog] = useState<string[]>([]);
   const [command, setCommand] = useState('');
+  const [wifiDevice, setWifiDevice] = useState<HttpDevice | null>(null);
+  const [deviceStatus, setDeviceStatus] = useState<DeviceStatus | null>(null);
+  const device: Device | null = wifiDevice ?? (connected ? serial : null);
 
   const steps = config.sequences[selectedSeq] ?? [];
   const errors = useMemo(() => validateConfig(config), [config]);
@@ -229,6 +249,32 @@ export default function App() {
     };
   }, [serial]);
 
+  // served by the board (or ?device=): talk to it over HTTP and poll its status
+  useEffect(() => {
+    let cancelled = false;
+    void HttpDevice.probe(deviceBase()).then((d) => {
+      if (cancelled || !d) return;
+      setWifiDevice(d);
+      d.readConfig()
+        .then((cfg) => {
+          setConfig(cfg);
+          setToast({ kind: 'ok', text: 'config loaded from the board' });
+        })
+        .catch(() => {});
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!wifiDevice) return;
+    const poll = () => wifiDevice.status().then(setDeviceStatus, () => setDeviceStatus(null));
+    void poll();
+    const timer = setInterval(poll, STATUS_POLL_MS);
+    return () => clearInterval(timer);
+  }, [wifiDevice]);
+
   const deviceAction = async (what: string, fn: () => Promise<void>) => {
     setBusy(true);
     try {
@@ -253,14 +299,14 @@ export default function App() {
 
   const readDevice = () =>
     deviceAction('read', async () => {
-      const cfg = await serial.readConfig();
+      const cfg = await device!.readConfig();
       setConfig(cfg);
       setToast({ kind: 'ok', text: 'config read from the device' });
     });
 
   const sendDevice = () =>
     deviceAction('send', async () => {
-      await serial.writeConfig(config);
+      await device!.writeConfig(config);
       setToast({ kind: 'ok', text: 'config saved on the device' });
     });
 
@@ -306,17 +352,41 @@ export default function App() {
             />
           </div>
           <div className="group">
-            <span className={'led' + (connected ? ' on' : '')} title={connected ? 'connected' : 'not connected'} />
-            <button onClick={connect} disabled={busy || !serialSupported()} title={serialSupported() ? '' : 'Web Serial needs Chrome or Edge'}>
-              {connected ? 'Disconnect' : 'Connect'}
-            </button>
-            <button onClick={readDevice} disabled={!connected || busy}>
+            {wifiDevice ? (
+              <>
+                <span className={'led' + (deviceStatus ? ' on' : '')} title={deviceStatus ? 'board online' : 'board not reachable'} />
+                <span className="device-info" title="board over Wi-Fi">
+                  {deviceStatus ? (
+                    <>
+                      <span className="mono">{deviceStatus.wifi.ip ?? '…'}</span>
+                      <span className="preset">
+                        {deviceStatus.presetNumber ? `P${deviceStatus.presetNumber} ${deviceStatus.preset}` : 'P-'}
+                      </span>
+                    </>
+                  ) : (
+                    'offline'
+                  )}
+                </span>
+              </>
+            ) : (
+              <>
+                <span className={'led' + (connected ? ' on' : '')} title={connected ? 'connected' : 'not connected'} />
+                <button
+                  onClick={connect}
+                  disabled={busy || !serialSupported()}
+                  title={serialSupported() ? 'USB (Web Serial)' : 'Web Serial needs Chrome or Edge on https or localhost'}
+                >
+                  {connected ? 'Disconnect' : 'Connect'}
+                </button>
+              </>
+            )}
+            <button onClick={readDevice} disabled={!device || busy}>
               Read
             </button>
             <button
               className="primary"
               onClick={sendDevice}
-              disabled={!connected || busy || errors.length > 0}
+              disabled={!device || busy || errors.length > 0}
               title={errors.length ? 'fix the config errors first' : 'save the config on the device'}
             >
               Send to device
@@ -424,8 +494,8 @@ export default function App() {
                     ▶ Preview
                   </button>
                   <button
-                    onClick={() => deviceAction('play', () => serial.send('play ' + selectedSeq))}
-                    disabled={!connected}
+                    onClick={() => deviceAction('play', () => device!.play(selectedSeq))}
+                    disabled={!device}
                     title="the device plays its saved version of this sequence"
                   >
                     ▶ On device
@@ -482,6 +552,13 @@ export default function App() {
               onPress={(b) => config.buttons?.[b] && preview(config.buttons[b])}
             />
           </section>
+          {wifiDevice && (
+            <WifiCard
+              device={wifiDevice}
+              wifi={deviceStatus?.wifi ?? null}
+              onDone={(text, isError) => setToast({ kind: isError ? 'error' : 'ok', text })}
+            />
+          )}
           <section className="card">
             <h2>Check</h2>
             {errors.length === 0 ? (
@@ -507,6 +584,7 @@ export default function App() {
           </div>
           <pre className="json">{formatConfig(config)}</pre>
         </details>
+        {serialSupported() && (
         <details>
           <summary>Serial monitor {connected ? '' : '(not connected)'}</summary>
           <pre className="log">{log.join('\n') || '—'}</pre>
@@ -523,6 +601,7 @@ export default function App() {
             </button>
           </div>
         </details>
+        )}
       </section>
     </div>
   );

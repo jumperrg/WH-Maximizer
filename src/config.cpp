@@ -80,6 +80,7 @@ static void save () {
     f.close ();
 }
 
+// also mounts LittleFS for the other modules (Wi-Fi settings, web UI files)
 void configBegin () {
     if (!LittleFS.begin (true)) { // true = format on first use
         Serial.println ("LittleFS mount failed, using built-in config");
@@ -138,6 +139,15 @@ bool configMerge (const char *json, String &error) {
     return true;
 }
 
+bool configReplace (const char *json, String &error) {
+    JsonDocument candidate;
+    if (!parseAndValidate (candidate, json, error))
+        return false;
+    config = candidate;
+    save ();
+    return true;
+}
+
 void configRestoreDefault () {
     LittleFS.remove (CONFIG_PATH);
     loadDefault ();
@@ -148,8 +158,22 @@ void configPrint (Print &out) {
     out.println ();
 }
 
+void configToString (String &out) {
+    serializeJson (config, out);
+}
+
 JsonArrayConst configSequence (const char *name) {
     return config["sequences"][name];
+}
+
+int configSequenceNumber (const char *name) {
+    int number = 1;
+    for (JsonPair seq : config["sequences"].as<JsonObject> ()) {
+        if (strcmp (seq.key ().c_str (), name) == 0)
+            return number;
+        number++;
+    }
+    return 0;
 }
 
 const char *configButtonSequence (const char *button) {

@@ -66,6 +66,10 @@ export class DeviceSerial {
     }
   }
 
+  play(name: string) {
+    return this.send('play ' + name);
+  }
+
   /** sends a command and resolves with the first line accepted by `match` */
   async request(line: string, match: (line: string) => boolean, timeoutMs = 3000): Promise<string> {
     return new Promise((resolve, reject) => {

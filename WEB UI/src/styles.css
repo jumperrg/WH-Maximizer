@@ -625,3 +625,48 @@ body.scrubbing * {
   cursor: ew-resize !important;
   user-select: none;
 }
+
+/* ---------- board over Wi-Fi ---------- */
+.mono {
+  font-family: var(--font-mono);
+}
+.device-info {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-right: 6px;
+  color: var(--white);
+  font-size: 13px;
+}
+.device-info .preset {
+  font-family: var(--font-cond);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: rgba(0, 0, 0, 0.7);
+}
+.wifi-status {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  margin: 0 0 12px;
+}
+.wifi-status dt {
+  color: var(--grey);
+}
+.wifi-status dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.wifi-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.muted {
+  color: var(--grey);
+  margin: 0 0 10px;
+}
+.muted.small {
+  font-size: 12px;
+  margin: 10px 0 0;
+}

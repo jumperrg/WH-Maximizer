@@ -5,4 +5,5 @@
 .vscode/ipch
 
 WEB UI/node_modules
-WEB UI/dist
+# Wi-Fi passwords (optional LittleFS preset, see WEB UI/README.md)
+data/wifi.json

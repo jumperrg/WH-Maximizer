@@ -4,14 +4,31 @@ Web UI for the controller's sequences config (`../data/config.json`).
 
 ```
 npm install
-npm run dev        # http://localhost:5173
+npm run dev        # http://localhost:5173 (add ?device=<board ip> to talk to the board over Wi-Fi)
+npm run build      # -> ../data/index.html.gz, then: pio run -t upload
 ```
+
+## Hosted on the board
+
+`npm run build` writes the whole app as one gzipped file, `../data/index.html.gz`, which is embedded in the firmware:
+`pio run -t upload` updates it. Commit it, so the firmware builds without npm.
+The config and Wi-Fi settings saved on the board (LittleFS) are kept by firmware updates.
+
+- **Access point** (no `/wifi.json`, or the network cannot be joined within 20 s):
+  join `WhammyMini-XXXX` (password `whammy123`), open http://192.168.4.1
+- **Your network**: use the Wi-Fi card in the app or the serial command `wifi {"ssid":"...","password":"..."}`.
+  (Or put `{"ssid": "...", "password": "..."}` in `../data/wifi.json` and run `pio run -t uploadfs` –
+  it copies all of `data/` to the board and
+  erases everything saved there.)
+  Open http://whammy.local or the IP shown on the display.
+
+When served by the board, the app loads the board's config at start and Read / Send / Play go over HTTP.
 
 - **Envelope**: y = MIDI CC value 0–127, x = time in ms (length set by *Window*, *Fit* shows the whole sequence).
   Drag a handle: up/down = value, left/right = ramp time / hold time. Double-click after the end adds a ramp.
   Grey bars = random value ranges, grey handles = random (edit them in the table).
 - **Preview** plays the sequence on the screen preview (the round buttons simulate the foot buttons).
-- **Device** (Chrome / Edge, Web Serial): *Connect* the board, *Read* its config, *Send to device* saves it there.
+- **USB** (Chrome / Edge, Web Serial, only on localhost / https): *Connect* the board, *Read* its config, *Send to device* saves it there.
   Close `pio device monitor` first – only one program can open the port.
 - **Export** downloads `config.json` – put it in `../data/` to make it the firmware default.
 - `?seq=<name>` opens a sequence directly.

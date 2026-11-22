@@ -37,5 +37,6 @@ public:
 private:
     std::vector<Keyframe> keyframes;
     unsigned long startMs = 0;
+    size_t segment = 1; // keyframes[segment - 1 .. segment] at the last update; keyframes.size () = past the end
     bool active = false;
 };

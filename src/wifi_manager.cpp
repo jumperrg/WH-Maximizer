@@ -9,6 +9,10 @@
 #define DEFAULT_HOSTNAME "whammy"
 #define DEFAULT_AP_PASSWORD "whammy123" // at least 8 characters, otherwise the access point is open
 
+// data/wifi.json, embedded via board_build.embed_txtfiles in platformio.ini (created empty by
+// scripts/default_wifi_json.py when missing); used while there is no /wifi.json on LittleFS
+extern const char defaultWifiJson[] asm ("_binary_data_wifi_json_start");
+
 enum class WifiMode { Off, Connecting, Station, AccessPoint };
 
 static WifiMode mode = WifiMode::Off;
@@ -22,17 +26,33 @@ static String defaultApSsid () {
     return name;
 }
 
+// /wifi.json saved on LittleFS, otherwise the built-in data/wifi.json
 static bool readSettings (JsonDocument &doc) {
+    DeserializationError err;
+    const char *source;
     File f = LittleFS.open (WIFI_PATH, "r");
-    if (!f)
-        return false;
-    DeserializationError err = deserializeJson (doc, f);
-    f.close ();
+    if (f) {
+        err = deserializeJson (doc, f);
+        f.close ();
+        source = WIFI_PATH;
+    } else {
+        err = deserializeJson (doc, defaultWifiJson);
+        source = "built-in data/wifi.json";
+    }
     if (err) {
-        Serial.println (WIFI_PATH " is invalid: " + String (err.c_str ()));
+        Serial.println (String (source) + " is invalid: " + err.c_str ());
         doc.clear ();
         return false;
     }
+    return true;
+}
+
+static bool writeSettings (JsonDocument &settings) {
+    File f = LittleFS.open (WIFI_PATH, "w");
+    if (!f)
+        return false;
+    serializeJson (settings, f);
+    f.close ();
     return true;
 }
 
@@ -164,18 +184,25 @@ bool wifiSave (const char *json, String &error) {
         return false;
     }
 
-    File f = LittleFS.open (WIFI_PATH, "w");
-    if (!f) {
+    if (!writeSettings (settings)) {
         error = "cannot write " WIFI_PATH;
         return false;
     }
-    serializeJson (settings, f);
-    f.close ();
     restartAt = millis () + RESTART_DELAY_MS;
     return true;
 }
 
+// saves an empty network (not deleting the file, that would bring back the built-in data/wifi.json)
 void wifiForget () {
+    JsonDocument settings;
+    readSettings (settings);
+    settings["ssid"] = "";
+    settings.remove ("password");
+    writeSettings (settings);
+    restartAt = millis () + RESTART_DELAY_MS;
+}
+
+void wifiRestoreDefault () {
     LittleFS.remove (WIFI_PATH);
     restartAt = millis () + RESTART_DELAY_MS;
 }

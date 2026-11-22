@@ -109,6 +109,7 @@ bool buildKeyframes (JsonArrayConst steps, float startValue, std::vector<Keyfram
 void SequencePlayer::start (std::vector<Keyframe> &&newKeyframes) {
     keyframes = std::move (newKeyframes);
     startMs = millis ();
+    segment = 1;
     active = !keyframes.empty ();
 }
 
@@ -117,19 +118,30 @@ bool SequencePlayer::update (float &value) {
         return false;
 
     unsigned long t = millis () - startMs;
-    const Keyframe &last = keyframes.back ();
-    if (t >= last.t) {
-        value = last.value;
+    size_t current = keyframes.size (); // segment that contains t, size () = past the last keyframe
+    for (size_t i = 1; i < keyframes.size (); i++) {
+        if (t < keyframes[i].t) {
+            current = i;
+            break;
+        }
+    }
+    // keyframes passed since the last update are reported once, so the top / bottom of a ramp
+    // is always reached (on the screen and over MIDI), even when an update comes a bit late
+    if (current > segment && segment < keyframes.size ()) {
+        while (segment + 1 < current && keyframes[segment + 1].t == keyframes[segment].t)
+            segment++; // keyframes at the same time: only the last one is a real value
+        value = keyframes[segment].value;
+        segment = current;
+        return true;
+    }
+    segment = current;
+
+    if (current == keyframes.size ()) {
+        value = keyframes.back ().value;
         active = false;
         return true; // report the final value once
     }
-    for (size_t i = keyframes.size () - 1; i > 0; i--) {
-        const Keyframe &a = keyframes[i - 1], &b = keyframes[i];
-        if (t >= a.t) {
-            value = b.ramp ? a.value + (b.value - a.value) * (t - a.t) / (float) (b.t - a.t) : a.value;
-            return true;
-        }
-    }
-    value = keyframes[0].value;
+    const Keyframe &a = keyframes[current - 1], &b = keyframes[current];
+    value = b.ramp ? a.value + (b.value - a.value) * (t - a.t) / (float) (b.t - a.t) : a.value;
     return true;
 }

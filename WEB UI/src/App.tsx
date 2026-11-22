@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import firmwareDefault from '../../data/config.json';
+import { ArpOptions, arpName, buildArp } from './arp';
+import { ArpCard } from './components/ArpCard';
 import { DevicePreview } from './components/DevicePreview';
 import { Envelope } from './components/Envelope';
 import { DiceIcon, NumberInput } from './components/inputs';
@@ -167,6 +169,16 @@ export default function App() {
       return c;
     });
     setSelectedSeq(name);
+  };
+
+  const addArp = (options: ArpOptions) => {
+    const name = uniqueName(arpName(options), names);
+    update((c) => {
+      c.sequences[name] = buildArp(options);
+      return c;
+    });
+    setSelectedSeq(name);
+    setSemitones(options.range); // the grid shows the notes
   };
 
   const duplicateSequence = () => {
@@ -420,6 +432,8 @@ export default function App() {
               + New sequence
             </button>
           </section>
+
+          <ArpCard onCreate={addArp} />
 
           <section className="card">
             <h2>Buttons</h2>

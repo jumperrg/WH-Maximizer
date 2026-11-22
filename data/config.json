@@ -5,7 +5,8 @@
   },
   "buttons": {
     "right": "upDown",
-    "left": "randomJumps"
+    "left": "randomJumps",
+    "touch": "upDown"
   },
   "sequences": {
     "upDown": [

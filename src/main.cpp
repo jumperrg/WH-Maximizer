@@ -5,19 +5,23 @@
 #include "display.h"
 #include "midi_out.h"
 #include "sequence.h"
+#include "touch.h"
 #include "web_ui.h"
 #include "wifi_manager.h"
 
-#define BUTTON1_GPIO 35 // right button (GPIO35 has no internal pull-up, the board has an external one)
-#define BUTTON2_GPIO 0  // left button
 #define SERIAL_LINE_MAX 8192
 #define STATUS_UPDATE_MS 250
 #define PRESET_NAME_MAX 12 // characters that fit next to "P12 " in the status font
 
+// physical buttons only on boards that define their pins (build_flags in platformio.ini)
+#ifdef BUTTON_RIGHT_GPIO
 DebouncedButton buttons[] = {
-    { BUTTON1_GPIO, "right" },
-    { BUTTON2_GPIO, "left" },
+    { BUTTON_RIGHT_GPIO, "right" },
+    { BUTTON_LEFT_GPIO, "left" },
 };
+#define HAS_BUTTONS
+#endif
+#define TOUCH_BUTTON "touch" // the touch screen plays the sequence mapped to this button name
 
 SequencePlayer player;
 float currentValue = 0;
@@ -58,6 +62,13 @@ void play (const char *name) {
         Serial.println (error);
 }
 
+void buttonPressed (const char *button) {
+    const char *seq = configButtonSequence (button);
+    Serial.println (String (button) + " pressed -> " + (seq ? seq : "(not mapped)"));
+    if (seq)
+        play (seq);
+}
+
 void printHelp () {
     Serial.println ("commands:");
     Serial.println ("  {json}       merge into the config and save it, e.g.");
@@ -68,6 +79,7 @@ void printHelp () {
     Serial.println ("  wifi         Wi-Fi status");
     Serial.println ("  wifi {json}  save Wi-Fi settings and reconnect, e.g. wifi {\"ssid\":\"home\",\"password\":\"secret\"}");
     Serial.println ("  wifi ap      forget the network, use the access point");
+    Serial.println ("  wifi default delete the saved Wi-Fi settings, use the built-in data/wifi.json");
 }
 
 void handleWifiCommand (String args) {
@@ -81,6 +93,9 @@ void handleWifiCommand (String args) {
     } else if (args == "ap") {
         wifiForget ();
         Serial.println ("ok, switching to the access point");
+    } else if (args == "default") {
+        wifiRestoreDefault ();
+        Serial.println ("ok, using the built-in data/wifi.json");
     } else {
         Serial.println (wifiSave (args.c_str (), error) ? "ok, saved, reconnecting" : "error: " + error);
     }
@@ -150,8 +165,11 @@ void setup () {
     midiBegin ();
     wifiBegin ();
     webBegin ();
+#ifdef HAS_BUTTONS
     for (DebouncedButton &b : buttons)
         b.begin ();
+#endif
+    touchBegin ();
 
     displaySetStatus (wifiStatusText (), presetText ());
     displayShow (currentValue);
@@ -160,14 +178,13 @@ void setup () {
 }
 
 void loop () {
-    for (DebouncedButton &b : buttons) {
-        if (b.pressed ()) {
-            const char *seq = configButtonSequence (b.name);
-            Serial.println (String (b.name) + " pressed -> " + (seq ? seq : "(not mapped)"));
-            if (seq)
-                play (seq);
-        }
-    }
+#ifdef HAS_BUTTONS
+    for (DebouncedButton &b : buttons)
+        if (b.pressed ())
+            buttonPressed (b.name);
+#endif
+    if (touchPressed ())
+        buttonPressed (TOUCH_BUTTON);
 
     readSerial ();
     wifiLoop ();

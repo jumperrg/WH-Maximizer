@@ -2,7 +2,7 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 
-// /wifi.json on LittleFS (all fields optional):
+// Wi-Fi settings: /wifi.json saved on LittleFS, or else data/wifi.json built into the firmware (all fields optional):
 //   { "ssid": "home", "password": "secret",          -> client mode, joins this network
 //     "hostname": "whammy",                          -> http://whammy.local
 //     "apSsid": "WhammyMini", "apPassword": "..." }  -> access point settings
@@ -16,5 +16,7 @@ void wifiStatus (JsonObject out);     // mode, ssid, ip, hostname for the web AP
 
 // merges the fields of json into /wifi.json and restarts Wi-Fi (shortly after, so an HTTP answer still gets out)
 bool wifiSave (const char *json, String &error);
-// deletes /wifi.json -> access point mode
+// forgets the network -> access point mode (saved, so the built-in data/wifi.json is not used either)
 void wifiForget ();
+// deletes the saved /wifi.json -> back to the built-in data/wifi.json
+void wifiRestoreDefault ();

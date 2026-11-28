@@ -1,6 +1,6 @@
 // HTTP connection to the controller's web server (src/web_ui.h). Used when the UI is served by the board,
 // or with ?device=<ip> from the dev server.
-import { Config } from './types';
+import { Config, Point } from './types';
 
 export interface WifiStatus {
   mode: 'off' | 'connecting' | 'station' | 'ap';
@@ -54,8 +54,9 @@ export class HttpDevice {
     await this.call('/api/config', JSON.stringify(config));
   }
 
-  async play(name: string) {
-    await this.call(`/api/play?name=${encodeURIComponent(name)}`, '');
+  /** with points: plays these instead of the device's saved version */
+  async play(name: string, points?: Point[]) {
+    await this.call(`/api/play?name=${encodeURIComponent(name)}`, points ? JSON.stringify(points) : '');
   }
 
   async saveWifi(settings: WifiSettings) {

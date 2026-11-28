@@ -176,6 +176,17 @@ int configSequenceNumber (const char *name) {
     return 0;
 }
 
+int configSequenceCount () {
+    return config["sequences"].as<JsonObjectConst> ().size ();
+}
+
+const char *configSequenceName (int number) {
+    for (JsonPairConst seq : config["sequences"].as<JsonObjectConst> ())
+        if (--number == 0)
+            return seq.key ().c_str ();
+    return nullptr;
+}
+
 const char *configButtonSequence (const char *button) {
     return config["buttons"][button];
 }

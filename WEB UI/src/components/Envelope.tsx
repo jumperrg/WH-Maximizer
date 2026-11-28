@@ -1,20 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
-import { isRange, Keyframe } from '../sequence';
-import { Step, VALUE_MAX } from '../types';
-import { normalizeStep } from '../steps';
+import { Keyframe } from '../sequence';
+import { Point, VALUE_MAX } from '../types';
 
 const COLORS = {
-  bg: '#0c0c0c',
-  gridMinor: '#1b1b1b',
-  gridMajor: '#2d2d2d',
-  label: '#8a8a8a',
-  curve: '#e8242c',
+  bg: '#0c0c10',
+  gridMinor: '#18181f',
+  gridMajor: '#2a2a34',
+  label: '#7c7c88',
+  curve: '#ec2a34',
   glow: 'rgba(232, 36, 44, 0.55)',
   handle: '#b3141a',
-  handleLocked: '#5a5a5a',
   selected: '#ffffff',
-  range: 'rgba(255, 255, 255, 0.10)',
-  rangeEdge: '#7a7a7a',
+  tail: '#7a7a7a',
   playhead: 'rgba(255, 255, 255, 0.85)',
   semiBand: 'rgba(255, 255, 255, 0.03)',
   semiEdge: 'rgba(255, 255, 255, 0.07)', // peak of the soft semitone boundary
@@ -30,7 +27,7 @@ const HIT_RADIUS = 9;
 const TIME_STEPS = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000, 10000, 20000, 60000];
 
 interface Props {
-  steps: Step[];
+  points: Point[];
   keyframes: Keyframe[] | null;
   error: string | null;
   windowMs: number;
@@ -39,23 +36,18 @@ interface Props {
   playheadMs: number | null;
   playValue: number | null;
   selected: number | null;
-  onSelect: (step: number | null) => void;
-  onChangeStep: (index: number, step: Step) => void;
-  onAppend: (step: Step) => void;
+  onSelect: (point: number | null) => void;
+  onChangePoint: (index: number, point: Point) => void;
+  onAppend: (point: Point) => void;
   onDelete: (index: number) => void;
 }
 
-interface Drag {
-  kf: Keyframe;
-  prevT: number; // time of the keyframe before the dragged one
-}
-
 export function Envelope(props: Props) {
-  const { steps, keyframes, error, windowMs, semitones, playheadMs, playValue, selected } = props;
+  const { points, keyframes, error, windowMs, semitones, playheadMs, playValue, selected } = props;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(800);
-  const [drag, setDrag] = useState<Drag | null>(null);
+  const [drag, setDrag] = useState<number | null>(null); // index of the dragged point
   const [hover, setHover] = useState<{ t: number; v: number; onHandle: boolean } | null>(null);
 
   useEffect(() => {
@@ -84,7 +76,7 @@ export function Envelope(props: Props) {
 
     ctx.fillStyle = COLORS.bg;
     ctx.fillRect(0, 0, width, HEIGHT);
-    ctx.font = '11px "Share Tech Mono", monospace';
+    ctx.font = '11px "JetBrains Mono", monospace';
 
     // value grid
     const right = width - padRight;
@@ -153,28 +145,13 @@ export function Envelope(props: Props) {
       ctx.fillStyle = COLORS.curve;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.font = '14px Barlow, sans-serif';
+      ctx.font = '14px Inter, sans-serif';
       ctx.fillText(error ?? 'invalid sequence', PAD.left + plotW / 2, PAD.top + plotH / 2);
       return;
     }
 
-    // random ranges
-    for (const kf of keyframes) {
-      if (!kf.range) continue;
-      const x = xOf(kf.t), y0 = yOf(kf.range[1]), y1 = yOf(kf.range[0]);
-      ctx.fillStyle = COLORS.range;
-      ctx.fillRect(x - 4, y0, 8, y1 - y0);
-      line(ctx, x - 6, y0, x + 6, y0, COLORS.rangeEdge);
-      line(ctx, x - 6, y1, x + 6, y1, COLORS.rangeEdge);
-    }
-
     // curve
-    const pts: [number, number][] = [[xOf(0), yOf(keyframes[0].value)]];
-    for (let i = 1; i < keyframes.length; i++) {
-      const a = keyframes[i - 1], b = keyframes[i];
-      if (!b.ramp) pts.push([xOf(b.t), yOf(a.value)]);
-      pts.push([xOf(b.t), yOf(b.value)]);
-    }
+    const pts = keyframes.map((kf): [number, number] => [xOf(kf.t), yOf(kf.value)]);
     const last = keyframes[keyframes.length - 1];
 
     const grad = ctx.createLinearGradient(0, PAD.top, 0, PAD.top + plotH);
@@ -200,17 +177,16 @@ export function Envelope(props: Props) {
 
     // after the end the value stays
     ctx.setLineDash([4, 5]);
-    line(ctx, xOf(last.t), yOf(last.value), width, yOf(last.value), COLORS.rangeEdge);
+    line(ctx, xOf(last.t), yOf(last.value), width, yOf(last.value), COLORS.tail);
     ctx.setLineDash([]);
 
     // handles
     for (const kf of keyframes) {
-      if (kf.role === 'start') continue;
-      const locked = !canDrag(kf, steps[kf.step]);
-      const isSel = kf.step === selected;
+      if (kf.point < 0) continue; // the start and the return to 0 are not points
+      const isSel = kf.point === selected;
       ctx.beginPath();
       ctx.arc(xOf(kf.t), yOf(kf.value), isSel ? 6 : 5, 0, Math.PI * 2);
-      ctx.fillStyle = isSel ? COLORS.selected : locked ? COLORS.handleLocked : COLORS.handle;
+      ctx.fillStyle = isSel ? COLORS.selected : COLORS.handle;
       ctx.fill();
       ctx.lineWidth = 1.5;
       ctx.strokeStyle = isSel ? COLORS.curve : '#e6e6e6';
@@ -241,24 +217,24 @@ export function Envelope(props: Props) {
     if (!keyframes) return null;
     for (let i = keyframes.length - 1; i > 0; i--) {
       const kf = keyframes[i];
+      if (kf.point < 0) continue; // the start and the return to 0 are not points
       if (Math.hypot(xOf(kf.t) - x, yOf(kf.value) - y) <= HIT_RADIUS) return i;
     }
     return null;
   };
 
   const onPointerDown = (e: React.PointerEvent) => {
+    if (e.button !== 0) return; // right click: onContextMenu
     const { x, y } = pos(e);
     const i = hitHandle(x, y);
     if (i === null || !keyframes) {
       props.onSelect(null);
       return;
     }
-    const kf = keyframes[i];
-    props.onSelect(kf.step);
-    if (canDrag(kf, steps[kf.step])) {
-      setDrag({ kf, prevT: keyframes[i - 1].t });
-      canvasRef.current!.setPointerCapture(e.pointerId);
-    }
+    const point = keyframes[i].point;
+    props.onSelect(point);
+    setDrag(point);
+    canvasRef.current!.setPointerCapture(e.pointerId);
   };
 
   const onPointerMove = (e: React.PointerEvent) => {
@@ -266,37 +242,32 @@ export function Envelope(props: Props) {
     const t = Math.max(0, Math.round(tOf(x)));
     const v = Math.min(VALUE_MAX, Math.max(0, Math.round(vOf(y))));
     setHover({ t, v, onHandle: hitHandle(x, y) !== null });
-    if (!drag) return;
-
-    const s: Step = { ...steps[drag.kf.step] };
-    const duration = Math.max(0, t - drag.prevT);
-    if (drag.kf.role === 'jump') {
-      if (!isRange(s.jump)) s.jump = v;
-    } else if (drag.kf.role === 'ramp') {
-      if (!isRange(s.ramp)) s.ramp = v;
-      s.ms = duration;
-      delete s.rate;
-    } else if (drag.kf.role === 'hold') {
-      if (!isRange(s.hold)) s.hold = duration;
-      if (s.jump !== undefined && !isRange(s.jump)) s.jump = v;
-      else if (s.ramp !== undefined && !isRange(s.ramp)) s.ramp = v;
-    }
-    props.onChangeStep(drag.kf.step, normalizeStep(s));
+    if (drag === null) return;
+    // the point stays between its neighbours in time
+    const lo = drag > 0 ? points[drag - 1][0] : 0;
+    const hi = drag < points.length - 1 ? points[drag + 1][0] : Infinity;
+    props.onChangePoint(drag, [Math.min(hi, Math.max(lo, t)), v]);
   };
 
   const onPointerUp = (e: React.PointerEvent) => {
-    if (drag) canvasRef.current!.releasePointerCapture(e.pointerId);
+    if (drag !== null) canvasRef.current!.releasePointerCapture(e.pointerId);
     setDrag(null);
   };
 
   const onDoubleClick = (e: React.MouseEvent) => {
-    if (!keyframes) return;
     const { x, y } = pos(e);
     if (hitHandle(x, y) !== null) return;
-    const end = keyframes[keyframes.length - 1].t;
+    const end = points.length ? points[points.length - 1][0] : 0;
     const t = Math.round(tOf(x));
     const v = Math.min(VALUE_MAX, Math.max(0, Math.round(vOf(y))));
-    if (t >= end) props.onAppend({ ramp: v, ms: t - end });
+    props.onAppend([Math.max(end, t), v]); // left of the last point: at its time
+  };
+
+  const onContextMenu = (e: React.MouseEvent) => {
+    e.preventDefault(); // no browser menu on the graph
+    const { x, y } = pos(e);
+    const i = hitHandle(x, y);
+    if (i !== null && keyframes) props.onDelete(keyframes[i].point);
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
@@ -311,12 +282,13 @@ export function Envelope(props: Props) {
       <canvas
         ref={canvasRef}
         tabIndex={0}
-        style={{ width: '100%', height: HEIGHT, cursor: drag ? 'grabbing' : hover?.onHandle ? 'grab' : 'crosshair' }}
+        style={{ width: '100%', height: HEIGHT, cursor: drag !== null ? 'grabbing' : hover?.onHandle ? 'grab' : 'crosshair' }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerLeave={() => setHover(null)}
         onDoubleClick={onDoubleClick}
+        onContextMenu={onContextMenu}
         onKeyDown={onKeyDown}
       />
       <div className="envelope-readout">
@@ -327,20 +299,11 @@ export function Envelope(props: Props) {
             {semitones > 0 && <span>+{((hover.v * semitones) / VALUE_MAX).toFixed(1)} st</span>}
           </>
         ) : (
-          <span className="hint">drag a handle · double-click after the end to add a ramp · Del removes the selected step</span>
+          <span className="hint">drag a point · double-click to add a point (left of the last one: at its time) · right-click or Del removes a point</span>
         )}
       </div>
     </div>
   );
-}
-
-/** a handle can be dragged when at least one of its axes is a fixed number */
-function canDrag(kf: Keyframe, step: Step | undefined) {
-  if (!step) return false;
-  if (kf.role === 'jump') return !isRange(step.jump);
-  if (kf.role === 'ramp') return true; // time is always editable
-  if (kf.role === 'hold') return !isRange(step.hold) || (step.jump ?? step.ramp) !== undefined;
-  return false;
 }
 
 function line(ctx: CanvasRenderingContext2D, x0: number, y0: number, x1: number, y1: number, color: string) {

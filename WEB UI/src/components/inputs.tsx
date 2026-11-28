@@ -1,6 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import { isRange } from '../sequence';
-import { Num } from '../types';
 
 interface NumberInputProps {
   value: number | undefined;
@@ -12,15 +10,19 @@ interface NumberInputProps {
   placeholder?: string;
   title?: string;
   className?: string;
-  /** units per pixel when dragging the input left / right (Shift = 10x finer); off when not set */
+  /** units per pixel when dragging the input left / right (Shift = 10x finer); default: the range over ~200 px, else 1 */
   dragScale?: number;
 }
 
 const DRAG_THRESHOLD_PX = 3;
 
-/** number input that lets you type freely and only reports valid numbers; with dragScale it can be dragged like a knob */
+const DRAG_RANGE_PX = 200;
+
+/** number input that lets you type freely and only reports valid numbers; drag it left / right like a knob */
 export function NumberInput(props: NumberInputProps) {
-  const { value, onChange, min, max, integer = true, allowEmpty, placeholder, title, className, dragScale } = props;
+  const { value, onChange, min, max, integer = true, allowEmpty, placeholder, title, className } = props;
+  const dragScale =
+    props.dragScale ?? (min !== undefined && max !== undefined ? Math.max((max - min) / DRAG_RANGE_PX, 0.05) : 1);
   const [text, setText] = useState(value === undefined ? '' : String(value));
   const focused = useRef(false);
   const drag = useRef<{ x: number; start: number; moved: boolean } | null>(null);
@@ -38,7 +40,7 @@ export function NumberInput(props: NumberInputProps) {
 
   // press + drag left / right changes the value; a click without moving focuses the input for typing
   const onPointerDown = (e: React.PointerEvent<HTMLInputElement>) => {
-    if (!dragScale || e.button !== 0 || focused.current) return;
+    if (e.button !== 0 || focused.current) return;
     e.preventDefault(); // no focus / text selection yet
     e.currentTarget.setPointerCapture(e.pointerId);
     drag.current = { x: e.clientX, start: value ?? min ?? 0, moved: false };
@@ -53,7 +55,7 @@ export function NumberInput(props: NumberInputProps) {
       d.moved = true;
       document.body.classList.add('scrubbing');
     }
-    const n = clamp(d.start + dx * dragScale! * (e.shiftKey ? 0.1 : 1));
+    const n = clamp(d.start + dx * dragScale * (e.shiftKey ? 0.1 : 1));
     setText(String(n));
     if (n !== value) onChange(n);
   };
@@ -73,12 +75,12 @@ export function NumberInput(props: NumberInputProps) {
   return (
     <input
       type="number"
-      className={'num ' + (dragScale ? 'scrub ' : '') + (className ?? '')}
+      className={'num scrub ' + (className ?? '')}
       value={text}
       min={min}
       max={max}
       placeholder={placeholder}
-      title={title ?? (dragScale ? 'drag left / right to change (Shift = fine), click to type' : undefined)}
+      title={title ?? 'drag left / right to change (Shift = fine), click to type'}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
@@ -99,70 +101,5 @@ export function NumberInput(props: NumberInputProps) {
         if (Number.isFinite(n)) onChange(clamp(n));
       }}
     />
-  );
-}
-
-interface NumOrRangeProps {
-  value: Num | undefined;
-  onChange: (value: Num | undefined) => void;
-  min: number;
-  max?: number;
-  optional?: boolean;
-  placeholder?: string;
-  unit?: string;
-  dragScale?: number;
-}
-
-/** a number, or (dice toggled) a random [min, max] range */
-export function NumOrRange({ value, onChange, min, max, optional, placeholder, unit, dragScale }: NumOrRangeProps) {
-  const random = isRange(value);
-  const toggle = () => {
-    if (random) onChange(value[0]);
-    else {
-      const n = typeof value === 'number' ? value : min;
-      onChange([n, Math.min(max ?? n + 100, n + (max !== undefined ? Math.round((max - min) / 4) : 100))]);
-    }
-  };
-  return (
-    <div className="num-or-range">
-      {random ? (
-        <>
-          <NumberInput value={value[0]} min={min} max={max} onChange={(v) => onChange([v ?? min, value[1]])} dragScale={dragScale} />
-          <span className="dash">–</span>
-          <NumberInput value={value[1]} min={min} max={max} onChange={(v) => onChange([value[0], v ?? min])} dragScale={dragScale} />
-        </>
-      ) : (
-        <NumberInput
-          value={value as number | undefined}
-          min={min}
-          max={max}
-          allowEmpty={optional}
-          placeholder={placeholder}
-          dragScale={dragScale}
-          onChange={(v) => onChange(v)}
-        />
-      )}
-      {unit && <span className="unit">{unit}</span>}
-      <button className={'dice' + (random ? ' on' : '')} title={random ? 'fixed value' : 'random range [min, max]'} onClick={toggle}>
-        <DiceIcon />
-      </button>
-    </div>
-  );
-}
-
-export function DiceIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
-      <rect x="1" y="1" width="12" height="12" rx="2.5" fill="none" stroke="currentColor" strokeWidth="1.4" />
-      {[
-        [4.3, 4.3],
-        [9.7, 4.3],
-        [7, 7],
-        [4.3, 9.7],
-        [9.7, 9.7],
-      ].map(([cx, cy]) => (
-        <circle key={`${cx}${cy}`} cx={cx} cy={cy} r="1.1" fill="currentColor" />
-      ))}
-    </svg>
   );
 }

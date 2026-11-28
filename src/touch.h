@@ -5,4 +5,6 @@
 // in platformio.ini). Boards without them get no touch, touchPressed () is then always false.
 
 void touchBegin ();
-bool touchPressed (); // call every loop; returns true once per touch (finger down anywhere on the screen)
+// call every loop; returns true once per touch (finger down), with its screen coordinates
+// (TOUCH_FLIP_X / TOUCH_FLIP_Y in platformio.ini if the touch panel is mirrored against the display)
+bool touchPressed (int &x, int &y);

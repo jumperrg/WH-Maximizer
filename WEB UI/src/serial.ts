@@ -1,6 +1,6 @@
 // Web Serial connection to the controller (Chrome / Edge). Uses the firmware's serial commands:
-// "{json}" merge + save, "get" print config, "play <name>", "default".
-import { Config } from './types';
+// "{json}" merge + save, "get" print config, "play <name> [points]", "default".
+import { Config, Point } from './types';
 
 /* minimal Web Serial typings */
 interface SerialPortLike {
@@ -66,8 +66,9 @@ export class DeviceSerial {
     }
   }
 
-  play(name: string) {
-    return this.send('play ' + name);
+  /** with points: plays these instead of the device's saved version */
+  play(name: string, points?: Point[]) {
+    return this.send('play ' + name + (points ? ' ' + JSON.stringify(points) : ''));
   }
 
   /** sends a command and resolves with the first line accepted by `match` */

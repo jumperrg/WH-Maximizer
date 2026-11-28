@@ -11,7 +11,9 @@
 
 #define SERIAL_LINE_MAX 8192
 #define STATUS_UPDATE_MS 250
-#define PRESET_NAME_MAX 12 // characters that fit next to "P12 " in the status font
+#ifndef PRESET_NAME_MAX // per board in platformio.ini
+#define PRESET_NAME_MAX 12 // characters that fit next to "P12 " in the status font on the T-Display
+#endif
 
 // physical buttons only on boards that define their pins (build_flags in platformio.ini)
 #ifdef BUTTON_RIGHT_GPIO
@@ -22,23 +24,33 @@ DebouncedButton buttons[] = {
 #define HAS_BUTTONS
 #endif
 #define TOUCH_BUTTON "touch" // the touch screen plays the sequence mapped to this button name
+                             // (with PRESET_ARROWS: the selected preset, which starts as this one)
 
 SequencePlayer player;
 float currentValue = 0;
-String currentPreset;
+String currentPreset;  // last played sequence
+String selectedPreset; // shown on the screen: the last played one, or the one picked with the arrows
+bool previewing = false; // the panel shows the picked preset, not the playing one
 String serialLine;
 
 // ---------- app.h ----------
 
 // (re)starts a sequence from the beginning, also when another one is still running
 bool appPlay (const char *name, String &error) {
+    return appPlayPoints (name, configSequence (name), error);
+}
+
+bool appPlayPoints (const char *name, JsonArrayConst points, String &error) {
     std::vector<Keyframe> keyframes;
-    if (!buildKeyframes (configSequence (name), currentValue, keyframes, error)) {
+    if (!buildKeyframes (points, currentValue, keyframes, error)) {
         error = String ("cannot play '") + name + "': " + error;
         return false;
     }
+    displaySetSequence (keyframes);
     player.start (std::move (keyframes));
     currentPreset = name;
+    selectedPreset = currentPreset;
+    previewing = false;
     return true;
 }
 
@@ -72,9 +84,10 @@ void buttonPressed (const char *button) {
 void printHelp () {
     Serial.println ("commands:");
     Serial.println ("  {json}       merge into the config and save it, e.g.");
-    Serial.println ("               {\"sequences\":{\"up\":[{\"jump\":0},{\"ramp\":127,\"ms\":500}]},\"buttons\":{\"left\":\"up\"}}");
+    Serial.println ("               {\"sequences\":{\"up\":[[0,0],[500,127]]},\"buttons\":{\"left\":\"up\"}}");
     Serial.println ("  get          print the current config");
     Serial.println ("  play <name>  play a sequence");
+    Serial.println ("  play <name> [points]  play these points (not saved) under that name, e.g. play test [[0,0],[500,127]]");
     Serial.println ("  default      delete the saved config, go back to the built-in one");
     Serial.println ("  wifi         Wi-Fi status");
     Serial.println ("  wifi {json}  save Wi-Fi settings and reconnect, e.g. wifi {\"ssid\":\"home\",\"password\":\"secret\"}");
@@ -110,8 +123,20 @@ void handleCommand (String line) {
         configPrint (Serial);
     } else if (line.startsWith ("play ")) {
         String name = line.substring (5);
+        int pointsAt = name.indexOf (" [");
+        if (pointsAt < 0) {
+            name.trim ();
+            play (name.c_str ());
+            return;
+        }
+        JsonDocument doc;
+        DeserializationError parseError = deserializeJson (doc, name.c_str () + pointsAt + 1);
+        name = name.substring (0, pointsAt);
         name.trim ();
-        play (name.c_str ());
+        if (parseError)
+            Serial.println (String ("error: ") + parseError.c_str ());
+        else if (!appPlayPoints (name.c_str (), doc.as<JsonArrayConst> (), error))
+            Serial.println (error);
     } else if (line == "default") {
         configRestoreDefault ();
         Serial.println ("ok, built-in config restored");
@@ -136,13 +161,49 @@ void readSerial () {
     }
 }
 
+// ---------- preset arrows ----------
+
+// selects the previous (-1) / next (1) preset, wraps around; shows its graph without playing it
+void selectPreset (int step) {
+    int count = configSequenceCount ();
+    if (count == 0)
+        return;
+    int number = configSequenceNumber (selectedPreset.c_str ()); // 0 if none / deleted
+    number = number == 0 ? (step > 0 ? 1 : count) : (number - 1 + step + count) % count + 1;
+    selectedPreset = configSequenceName (number);
+    Serial.println ("selected preset " + String (number) + " " + selectedPreset);
+
+    std::vector<Keyframe> keyframes;
+    String error;
+    if (buildKeyframes (configSequence (selectedPreset.c_str ()), currentValue, keyframes, error))
+        displaySetSequence (keyframes);
+    else
+        displaySetSequence ({});
+    previewing = true;
+}
+
+void touchPressedAt (int x, int y) {
+    int arrow = displayArrowAt (x, y);
+    Serial.printf ("touch %d, %d%s\n", x, y, arrow < 0 ? " (left arrow)" : arrow > 0 ? " (right arrow)" : "");
+#ifdef PRESET_ARROWS
+    if (arrow != 0) {
+        selectPreset (arrow);
+    } else if (!selectedPreset.isEmpty ()) {
+        String name = selectedPreset; // appPlay () assigns selectedPreset
+        play (name.c_str ());
+    }
+#else
+    buttonPressed (TOUCH_BUTTON);
+#endif
+}
+
 // ---------- display status ----------
 
 String presetText () {
-    int number = appPresetNumber ();
+    int number = selectedPreset.isEmpty () ? 0 : configSequenceNumber (selectedPreset.c_str ());
     if (number == 0)
         return "P-";
-    String name = currentPreset.length () > PRESET_NAME_MAX ? currentPreset.substring (0, PRESET_NAME_MAX) : currentPreset;
+    String name = selectedPreset.length () > PRESET_NAME_MAX ? selectedPreset.substring (0, PRESET_NAME_MAX) : selectedPreset;
     return "P" + String (number) + " " + name;
 }
 
@@ -170,6 +231,14 @@ void setup () {
         b.begin ();
 #endif
     touchBegin ();
+#ifdef PRESET_ARROWS
+    if (const char *seq = configButtonSequence (TOUCH_BUTTON)) {
+        selectedPreset = seq;
+        selectPreset (0); // shows its graph
+    } else {
+        selectPreset (1); // first preset
+    }
+#endif
 
     displaySetStatus (wifiStatusText (), presetText ());
     displayShow (currentValue);
@@ -183,8 +252,9 @@ void loop () {
         if (b.pressed ())
             buttonPressed (b.name);
 #endif
-    if (touchPressed ())
-        buttonPressed (TOUCH_BUTTON);
+    int x, y;
+    if (touchPressed (x, y))
+        touchPressedAt (x, y);
 
     readSerial ();
     wifiLoop ();
@@ -192,6 +262,7 @@ void loop () {
 
     if (player.update (currentValue))
         midiSendValue (roundValue (currentValue));
+    displaySetPosition (previewing ? -1 : player.position ());
     updateStatus ();
     displayShow (currentValue); // redraws only when the value or the status changed
 }

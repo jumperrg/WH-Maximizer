@@ -61,7 +61,21 @@ static void handlePostConfig () {
 
 static void handlePlay () {
     String error;
-    if (appPlay (server.arg ("name").c_str (), error))
+    String name = server.arg ("name");
+    String points = body ();
+    bool ok;
+    if (points.isEmpty ()) {
+        ok = appPlay (name.c_str (), error);
+    } else { // the points of the sequence being edited, not the saved ones
+        JsonDocument doc;
+        DeserializationError parseError = deserializeJson (doc, points);
+        if (parseError) {
+            sendError (400, String ("points: ") + parseError.c_str ());
+            return;
+        }
+        ok = appPlayPoints (name.c_str (), doc.as<JsonArrayConst> (), error);
+    }
+    if (ok)
         sendOk ();
     else
         sendError (400, error);

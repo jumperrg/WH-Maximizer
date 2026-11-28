@@ -1,6 +1,6 @@
-// Arpeggio presets: a scale as jump + hold steps. The CC range 0..127 is the Whammy's shift range
+// Arpeggio presets: a scale as points, each note a flat line, jumping to the next one. The CC range 0..127 is the Whammy's shift range
 // (12 or 24 semitones up), the same mapping as the semitone grid of the envelope.
-import { MAX_KEYFRAMES, Step, VALUE_MAX } from './types';
+import { MAX_POINTS, Point, VALUE_MAX } from './types';
 
 /** semitones above the root within one octave */
 export const SCALES = {
@@ -41,18 +41,24 @@ function arpPass({ scale, range, direction }: ArpOptions) {
   return { pass, repeated: pass[0] === pass[pass.length - 1] ? pass.slice(1) : pass };
 }
 
-/** every note is a jump + a hold keyframe, plus the start keyframe: repeats that fit the firmware's MAX_KEYFRAMES */
+/** every note is two points (its start and end): repeats that fit the firmware's MAX_POINTS */
 export function maxRepeats(options: ArpOptions) {
   const { pass, repeated } = arpPass(options);
-  const maxNotes = Math.floor((MAX_KEYFRAMES - 1) / 2);
+  const maxNotes = Math.floor(MAX_POINTS / 2);
   return Math.max(1, 1 + Math.floor((maxNotes - pass.length) / repeated.length));
 }
 
-export function buildArp(options: ArpOptions): Step[] {
+export function buildArp(options: ArpOptions): Point[] {
   const { pass, repeated } = arpPass(options);
   const semitones = [...pass];
   for (let i = 1; i < Math.min(options.repeats, maxRepeats(options)); i++) semitones.push(...repeated);
-  return semitones.map((s) => ({ jump: semitoneToValue(s, options.range), hold: options.noteMs }));
+  return semitones.flatMap((s, i): Point[] => {
+    const value = semitoneToValue(s, options.range);
+    return [
+      [i * options.noteMs, value],
+      [(i + 1) * options.noteMs, value],
+    ];
+  });
 }
 
 export function arpName({ scale, direction }: ArpOptions) {

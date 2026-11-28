@@ -4,7 +4,7 @@
 //   GET  /api/status           value, preset, Wi-Fi
 //   GET  /api/config           current config
 //   POST /api/config           replace the config (body = JSON), saved to flash
-//   POST /api/play?name=<seq>  play a sequence
+//   POST /api/play?name=<seq>  play a sequence; with a body (JSON array of [ms, value] points) these points instead of the saved ones
 //   GET  /api/wifi             Wi-Fi status (no passwords)
 //   POST /api/wifi             save Wi-Fi settings (body = JSON, see wifi_manager.h) and reconnect
 //   POST /api/wifi/forget      delete the Wi-Fi settings -> access point

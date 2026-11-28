@@ -4,15 +4,15 @@ import { ArpOptions, arpName, buildArp } from './arp';
 import { ArpCard } from './components/ArpCard';
 import { DevicePreview } from './components/DevicePreview';
 import { Envelope } from './components/Envelope';
-import { DiceIcon, NumberInput } from './components/inputs';
-import { StepEditor } from './components/StepEditor';
+import { NumberInput } from './components/inputs';
+import { PointEditor } from './components/PointEditor';
 import { WifiCard } from './components/WifiCard';
 import { formatConfig } from './format';
 import { DeviceStatus, HttpDevice } from './http';
-import { buildKeyframes, isRange, Keyframe, seededRng, validateConfig, valueAt } from './sequence';
+import { buildKeyframes, endAtZero, Keyframe, validateConfig, valueAt } from './sequence';
 import { DeviceSerial, serialSupported } from './serial';
-import { uniqueName } from './steps';
-import { Config, DEFAULT_MIDI_CC, DEFAULT_MIDI_CHANNEL, DEVICE_BUTTONS, Step } from './types';
+import { uniqueName } from './names';
+import { Config, DEFAULT_MIDI_CC, DEFAULT_MIDI_CHANNEL, DEVICE_BUTTONS, Point } from './types';
 
 const STORAGE_KEY = 'whammy-mini-config';
 const GRID_KEY = 'whammy-mini-grid';
@@ -21,7 +21,9 @@ const DEFAULT_CONFIG = firmwareDefault as unknown as Config;
 function loadStored(): Config {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) return JSON.parse(raw);
+    const stored = raw ? (JSON.parse(raw) as Config) : null;
+    // older versions stored jump / ramp steps instead of [ms, value] points: start from the default then
+    if (stored && Object.values(stored.sequences ?? {}).every((p) => p.every(Array.isArray))) return stored;
   } catch {
     /* ignore */
   }
@@ -36,8 +38,6 @@ function fitWindow(keyframes: Keyframe[] | null) {
   return Math.ceil(target / unit) * unit;
 }
 
-const hasRandom = (steps: Step[]) => steps.some((s) => Object.values(s).some(isRange));
-
 const STATUS_POLL_MS = 1500;
 
 /** the board's web server: the page's own server, or ?device=<ip> (for the dev server) */
@@ -50,7 +50,7 @@ function deviceBase() {
 interface Device {
   readConfig(): Promise<Config>;
   writeConfig(config: Config): Promise<void>;
-  play(name: string): Promise<void>;
+  play(name: string, points?: Point[]): Promise<void>;
 }
 
 interface Playback {
@@ -64,8 +64,7 @@ export default function App() {
   const names = Object.keys(config.sequences);
   // ?seq=<name> opens that sequence
   const [selectedSeq, setSelectedSeq] = useState<string>(() => new URLSearchParams(location.search).get('seq') ?? names[0] ?? '');
-  const [selectedStep, setSelectedStep] = useState<number | null>(null);
-  const [seed, setSeed] = useState(1);
+  const [selectedPoint, setSelectedPoint] = useState<number | null>(null);
   const [windowMs, setWindowMs] = useState(2000);
   // ?grid=12|24 sets the y axis marks
   const [semitones, setSemitones] = useState(
@@ -80,22 +79,20 @@ export default function App() {
   const serial = useRef(new DeviceSerial()).current;
   const [connected, setConnected] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [log, setLog] = useState<string[]>([]);
-  const [command, setCommand] = useState('');
   const [wifiDevice, setWifiDevice] = useState<HttpDevice | null>(null);
   const [deviceStatus, setDeviceStatus] = useState<DeviceStatus | null>(null);
   const device: Device | null = wifiDevice ?? (connected ? serial : null);
 
-  const steps = config.sequences[selectedSeq] ?? [];
+  const points = config.sequences[selectedSeq] ?? [];
   const errors = useMemo(() => validateConfig(config), [config]);
 
   const { keyframes, error } = useMemo(() => {
     try {
-      return { keyframes: buildKeyframes(steps, 0, seededRng(seed)), error: null };
+      return { keyframes: buildKeyframes(points, 0), error: null };
     } catch (e) {
       return { keyframes: null, error: (e as Error).message };
     }
-  }, [steps, seed]);
+  }, [points]);
   const shownKeyframes = playback?.sequence === selectedSeq ? playback.keyframes : keyframes;
 
   // ---------- persistence / selection ----------
@@ -107,7 +104,7 @@ export default function App() {
   }, [config, selectedSeq]);
 
   useEffect(() => {
-    setSelectedStep(null);
+    setSelectedPoint(null);
     setWindowMs(fitWindow(keyframes));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedSeq]);
@@ -141,31 +138,39 @@ export default function App() {
   }, [playback]);
 
   const preview = (sequence: string) => {
-    const s = config.sequences[sequence];
-    if (!s) return;
-    const newSeed = (Math.random() * 2 ** 31) | 0;
+    const p = config.sequences[sequence];
+    if (!p) return;
     try {
-      const kf = buildKeyframes(s, valueRef.current, seededRng(newSeed));
-      if (sequence === selectedSeq) setSeed(newSeed);
+      const kf = buildKeyframes(p, valueRef.current);
       setPlayback({ sequence, keyframes: kf, start: performance.now() });
     } catch (e) {
       setToast({ kind: 'error', text: (e as Error).message });
     }
   };
 
+  /** the cursor animation here and, when a device is connected, the edited (unsaved) points on the board */
+  const play = () => {
+    preview(selectedSeq);
+    if (device) void deviceAction('play', () => device.play(selectedSeq, config.sequences[selectedSeq]));
+  };
+
   // ---------- config editing ----------
   const update = (fn: (c: Config) => Config) => setConfig((c) => fn(structuredClone(c)));
 
-  const setSteps = (next: Step[]) =>
+  const setPoints = (next: Point[]) =>
     update((c) => {
-      c.sequences[selectedSeq] = next;
+      c.sequences[selectedSeq] = endAtZero(next);
       return c;
     });
 
   const addSequence = () => {
     const name = uniqueName('sequence', names);
     update((c) => {
-      c.sequences[name] = [{ jump: 0 }, { ramp: 127, ms: 1000 }, { ramp: 0, ms: 1000 }];
+      c.sequences[name] = [
+        [0, 0],
+        [1000, 127],
+        [2000, 0],
+      ];
       return c;
     });
     setSelectedSeq(name);
@@ -174,7 +179,7 @@ export default function App() {
   const addArp = (options: ArpOptions) => {
     const name = uniqueName(arpName(options), names);
     update((c) => {
-      c.sequences[name] = buildArp(options);
+      c.sequences[name] = endAtZero(buildArp(options));
       return c;
     });
     setSelectedSeq(name);
@@ -191,7 +196,6 @@ export default function App() {
   };
 
   const deleteSequence = () => {
-    if (!confirm(`Delete sequence "${selectedSeq}"?`)) return;
     update((c) => {
       delete c.sequences[selectedSeq];
       for (const [b, s] of Object.entries(c.buttons ?? {})) if (s === selectedSeq) delete c.buttons![b];
@@ -254,11 +258,7 @@ export default function App() {
 
   // ---------- device ----------
   useEffect(() => {
-    const off = serial.onLine((line) => setLog((l) => [...l.slice(-299), line]));
     serial.onClose = () => setConnected(false);
-    return () => {
-      off();
-    };
   }, [serial]);
 
   // served by the board (or ?device=): talk to it over HTTP and poll its status
@@ -322,14 +322,6 @@ export default function App() {
       setToast({ kind: 'ok', text: 'config saved on the device' });
     });
 
-  const sendCommand = () =>
-    deviceAction('command', async () => {
-      if (!command.trim()) return;
-      setLog((l) => [...l, '> ' + command]);
-      await serial.send(command);
-      setCommand('');
-    });
-
   // ---------- render ----------
   const buttonNames = [...new Set([...DEVICE_BUTTONS, ...Object.keys(config.buttons ?? {})])];
   const buttonsOf = (seq: string) => buttonNames.filter((b) => config.buttons?.[b] === seq);
@@ -338,8 +330,8 @@ export default function App() {
     <div className="app">
       <header className="topbar">
         <div className="logo">
-          <span className="logo-main">whammy</span>
-          <span className="logo-sub">mini controller</span>
+          <span className="logo-main">WH Maximizer</span>
+          <span className="logo-sub">configurator</span>
         </div>
         <div className="topbar-actions">
           <div className="group">
@@ -499,23 +491,26 @@ export default function App() {
                     <span className="unit">ms</span>
                   </label>
                   <button onClick={() => setWindowMs(fitWindow(shownKeyframes))}>Fit</button>
-                  {hasRandom(steps) && (
-                    <button onClick={() => setSeed((Math.random() * 2 ** 31) | 0)} title="new random values">
-                      <DiceIcon /> Re-roll
-                    </button>
-                  )}
-                  <button className="primary" onClick={() => preview(selectedSeq)} disabled={!keyframes}>
-                    ▶ Preview
+                  <button
+                    className="primary"
+                    onClick={play}
+                    disabled={!keyframes}
+                    title={device ? 'preview here and play the edited sequence on the device' : 'preview (no device connected)'}
+                  >
+                    ▶ Play
                   </button>
                   <button
-                    onClick={() => deviceAction('play', () => device!.play(selectedSeq))}
-                    disabled={!device}
-                    title="the device plays its saved version of this sequence"
+                    onClick={() => {
+                      setPoints([]);
+                      setSelectedPoint(null);
+                    }}
+                    disabled={points.length === 0}
+                    title="remove all points of this sequence"
                   >
-                    ▶ On device
+                    Clear
                   </button>
                   <button onClick={duplicateSequence} title="duplicate sequence">
-                    ⧉
+                    Duplicate
                   </button>
                   <button className="danger" onClick={deleteSequence} title="delete sequence">
                     ✕
@@ -524,28 +519,28 @@ export default function App() {
               </div>
 
               <Envelope
-                steps={steps}
+                points={points}
                 keyframes={shownKeyframes}
                 error={error}
                 windowMs={windowMs}
                 semitones={semitones}
                 playheadMs={playback?.sequence === selectedSeq ? playheadMs : null}
                 playValue={playback?.sequence === selectedSeq ? value : null}
-                selected={selectedStep}
-                onSelect={setSelectedStep}
-                onChangeStep={(i, s) => setSteps(steps.map((x, j) => (j === i ? s : x)))}
-                onAppend={(s) => {
-                  setSteps([...steps, s]);
-                  setSelectedStep(steps.length);
+                selected={selectedPoint}
+                onSelect={setSelectedPoint}
+                onChangePoint={(i, p) => setPoints(points.map((x, j) => (j === i ? p : x)))}
+                onAppend={(p) => {
+                  setPoints([...points, p]);
+                  setSelectedPoint(points.length);
                 }}
                 onDelete={(i) => {
-                  setSteps(steps.filter((_, j) => j !== i));
-                  setSelectedStep(null);
+                  setPoints(points.filter((_, j) => j !== i));
+                  setSelectedPoint(null);
                 }}
               />
               {error && <p className="error-line">{error}</p>}
 
-              <StepEditor steps={steps} selected={selectedStep} onSelect={setSelectedStep} onChange={setSteps} />
+              <PointEditor points={points} selected={selectedPoint} onSelect={setSelectedPoint} onChange={setPoints} />
             </div>
           ) : (
             <div className="card empty-state">
@@ -598,24 +593,6 @@ export default function App() {
           </div>
           <pre className="json">{formatConfig(config)}</pre>
         </details>
-        {serialSupported() && (
-        <details>
-          <summary>Serial monitor {connected ? '' : '(not connected)'}</summary>
-          <pre className="log">{log.join('\n') || '—'}</pre>
-          <div className="command">
-            <input
-              value={command}
-              placeholder="get · play <name> · default · {json}"
-              onChange={(e) => setCommand(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && sendCommand()}
-              disabled={!connected}
-            />
-            <button onClick={sendCommand} disabled={!connected}>
-              Send
-            </button>
-          </div>
-        </details>
-        )}
       </section>
     </div>
   );

@@ -24,8 +24,12 @@ export function DevicePreview({ value, buttons, onPress }: Props) {
             title={b.sequence ? `preview "${b.sequence}"` : 'not mapped'}
             onClick={() => onPress(b.name)}
           >
-            <span className="foot-cap" />
+            <span className="foot-led" />
+            <span className="foot-ring">
+              <span className="foot-cap" />
+            </span>
             <span className="foot-label">{b.name}</span>
+            <span className="foot-seq">{b.sequence ?? '—'}</span>
           </button>
         ))}
       </div>

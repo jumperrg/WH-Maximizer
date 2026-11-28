@@ -1,108 +1,38 @@
 #include "sequence.h"
 
-// number or [min, max] (random, inclusive)
-static bool readNumber (JsonVariantConst v, float &out, const char *what, String &error) {
-    if (v.is<float> ()) {
-        out = v.as<float> ();
-        return true;
-    }
-    JsonArrayConst range = v.as<JsonArrayConst> ();
-    if (range.size () == 2 && range[0].is<int> () && range[1].is<int> ()) {
-        int lo = range[0], hi = range[1];
-        if (lo > hi)
-            std::swap (lo, hi);
-        out = random (lo, hi + 1);
-        return true;
-    }
-    error = String ("'") + what + "' must be a number or [min, max]";
-    return false;
-}
-
-static bool readValue (JsonVariantConst v, float &out, const char *what, String &error) {
-    if (!readNumber (v, out, what, error))
-        return false;
-    out = constrain (out, 0, VALUE_MAX);
-    return true;
-}
-
-bool buildKeyframes (JsonArrayConst steps, float startValue, std::vector<Keyframe> &out, String &error) {
+bool buildKeyframes (JsonArrayConst points, float startValue, std::vector<Keyframe> &out, String &error) {
     out.clear ();
-    if (steps.isNull ()) {
-        error = "sequence must be an array of steps";
+    if (points.isNull ()) {
+        error = "sequence must be an array of [ms, value] points";
         return false;
     }
 
-    float t = 0;
-    float value = startValue;
-    out.push_back ({ 0, value, false });
-
-    int stepIndex = 0;
-    for (JsonVariantConst step : steps) {
-        String where = "step " + String (stepIndex++) + ": ";
-        if (!step.is<JsonObjectConst> ()) {
-            error = where + "must be an object";
+    out.push_back ({ 0, startValue });
+    int index = 0;
+    for (JsonVariantConst point : points) {
+        String where = "point " + String (index++) + ": ";
+        JsonArrayConst p = point.as<JsonArrayConst> ();
+        if (p.size () != 2 || !p[0].is<float> () || !p[1].is<float> ()) {
+            error = where + "must be [ms, value]";
             return false;
         }
-        bool hasJump = !step["jump"].isNull ();
-        bool hasRamp = !step["ramp"].isNull ();
-        bool hasHold = !step["hold"].isNull ();
-        if (hasJump && hasRamp) {
-            error = where + "'jump' and 'ramp' cannot be in the same step";
+        float t = p[0], value = p[1];
+        if (t < out.back ().t) {
+            error = where + "time must be >= " + String (out.back ().t) + " ms (the previous point)";
             return false;
         }
-        if (!hasJump && !hasRamp && !hasHold) {
-            error = where + "needs 'jump', 'ramp' or 'hold'";
+        if (value < 0 || value > VALUE_MAX) {
+            error = where + "value must be 0.." + String (VALUE_MAX);
             return false;
         }
-
-        float count = 1;
-        if (!step["count"].isNull () && !readNumber (step["count"], count, "count", error)) {
-            error = where + error;
+        out.push_back ({ (unsigned long) t, value });
+        if (out.size () > MAX_KEYFRAMES - 1) { // room for the return to 0
+            error = "too many points (max " + String (MAX_KEYFRAMES - 2) + ")";
             return false;
-        }
-
-        for (int i = 0; i < (int) count; i++) {
-            float target;
-            if (hasJump) {
-                if (!readValue (step["jump"], target, "jump", error)) {
-                    error = where + error;
-                    return false;
-                }
-                value = target;
-                out.push_back ({ (unsigned long) t, value, false });
-            } else if (hasRamp) {
-                if (!readValue (step["ramp"], target, "ramp", error)) {
-                    error = where + error;
-                    return false;
-                }
-                float ms;
-                if (step["ms"].is<float> () && step["ms"].as<float> () >= 0) {
-                    ms = step["ms"];
-                } else if (step["rate"].is<float> () && step["rate"].as<float> () > 0) {
-                    ms = fabsf (target - value) * 1000 / step["rate"].as<float> ();
-                } else {
-                    error = where + "'ramp' needs 'ms' >= 0 or 'rate' > 0";
-                    return false;
-                }
-                t += ms;
-                value = target;
-                out.push_back ({ (unsigned long) t, value, true });
-            }
-            if (hasHold) {
-                float hold;
-                if (!readNumber (step["hold"], hold, "hold", error) || hold < 0) {
-                    error = where + "'hold' must be a number >= 0 or [min, max]";
-                    return false;
-                }
-                t += hold;
-                out.push_back ({ (unsigned long) t, value, false });
-            }
-            if (out.size () > MAX_KEYFRAMES) {
-                error = "too many keyframes (max " + String (MAX_KEYFRAMES) + ")";
-                return false;
-            }
         }
     }
+    if (out.back ().value != 0) // every sequence ends at 0
+        out.push_back ({ out.back ().t, 0 });
     return true;
 }
 
@@ -142,6 +72,6 @@ bool SequencePlayer::update (float &value) {
         return true; // report the final value once
     }
     const Keyframe &a = keyframes[current - 1], &b = keyframes[current];
-    value = b.ramp ? a.value + (b.value - a.value) * (t - a.t) / (float) (b.t - a.t) : a.value;
+    value = a.value + (b.value - a.value) * (t - a.t) / (float) (b.t - a.t); // b.t > t >= a.t
     return true;
 }

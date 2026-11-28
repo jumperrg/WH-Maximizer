@@ -11,21 +11,18 @@ inline int roundValue (float value) {
     return (int) (value + 0.5f);
 }
 
-// ramp: value changes linearly from the previous keyframe; otherwise it jumps at time t
+// the value goes linearly from the previous keyframe to this one
 struct Keyframe {
     unsigned long t; // ms since sequence start
     float value;     // 0 .. VALUE_MAX
-    bool ramp;
 };
 
-// Turns a JSON step list into keyframes. Random values / counts are resolved here, so call it on every start.
-// Steps (values 0..127; any number can also be [min, max] = random in that range):
-//   { "jump": v }               set the value immediately
-//   { "ramp": v, "ms": t }      go linearly to v in t ms
-//   { "ramp": v, "rate": r }    go linearly to v at r values per second
-//   "hold": t                   (any step) stay at the value for t ms afterwards; { "hold": t } alone = pause
-//   "count": n                  (any step) repeat the step n times
-bool buildKeyframes (JsonArrayConst steps, float startValue, std::vector<Keyframe> &out, String &error);
+// Turns a sequence into keyframes, starting from startValue (the current value) at 0 ms.
+// A sequence is a list of [ms, value] points (ms since the start, not decreasing; value 0..127):
+//   straight lines between the points; two points at the same time = a jump;
+//   a first point after 0 ms = a glide from the current value;
+//   at the time of the last point the value jumps to 0 (every sequence ends at 0)
+bool buildKeyframes (JsonArrayConst points, float startValue, std::vector<Keyframe> &out, String &error);
 
 class SequencePlayer {
 public:
@@ -33,6 +30,8 @@ public:
     void start (std::vector<Keyframe> &&keyframes);
     // value at the current time; returns false when nothing is playing
     bool update (float &value);
+    // ms since the start, -1 when nothing is playing
+    long position () const { return active ? (long) (millis () - startMs) : -1; }
 
 private:
     std::vector<Keyframe> keyframes;

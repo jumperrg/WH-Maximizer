@@ -1,6 +1,6 @@
 // Web Serial connection to the controller (Chrome / Edge). Uses the firmware's serial commands:
-// "{json}" merge + save, "get" print config, "play <name> [points]", "default".
-import { Config, Point } from './types';
+// "{json}" merge + save, "get" print config, "play <name> [points]", "default", "bpm [n]".
+import { Config, Sequence } from './types';
 
 /* minimal Web Serial typings */
 interface SerialPortLike {
@@ -66,9 +66,19 @@ export class DeviceSerial {
     }
   }
 
-  /** with points: plays these instead of the device's saved version */
-  play(name: string, points?: Point[]) {
-    return this.send('play ' + name + (points ? ' ' + JSON.stringify(points) : ''));
+  /** with a sequence: plays it instead of the device's saved version */
+  play(name: string, sequence?: Sequence) {
+    return this.send('play ' + name + (sequence ? ' ' + JSON.stringify(sequence) : ''));
+  }
+
+  setBpm(bpm: number) {
+    return this.send('bpm ' + bpm);
+  }
+
+  /** the device's tempo: "bpm" answers "120.0 BPM" or "128.0 BPM (MIDI clock)" */
+  async readTempo(): Promise<{ bpm: number; midiClock: boolean }> {
+    const line = await this.request('bpm', (l) => /^\d+(\.\d+)? BPM/.test(l));
+    return { bpm: parseFloat(line), midiClock: line.includes('MIDI clock') };
   }
 
   /** sends a command and resolves with the first line accepted by `match` */
@@ -134,6 +144,7 @@ export class DeviceSerial {
     };
     const payload = {
       midi: config.midi ?? {},
+      tempo: { tapLatency: config.tempo?.tapLatency ?? null }, // null removes it on the device
       buttons: withRemovals(config.buttons, device.buttons),
       sequences: withRemovals(config.sequences, device.sequences),
     };

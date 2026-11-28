@@ -6,6 +6,8 @@ const COLORS = {
   bg: '#0c0c10',
   gridMinor: '#18181f',
   gridMajor: '#2a2a34',
+  beatLine: '#3a3a4c', // beat grid of a sequence with a division
+  stepLine: '#202029',
   label: '#7c7c88',
   curve: '#ec2a34',
   glow: 'rgba(232, 36, 44, 0.55)',
@@ -33,17 +35,23 @@ interface Props {
   windowMs: number;
   /** 0 = plain CC grid, 12 / 24 = the 0..127 range split into that many semitones */
   semitones: number;
+  /** beat grid: ms of one step (0 = none) and steps per beat; points snap to the steps */
+  stepMs: number;
+  division: number;
   playheadMs: number | null;
   playValue: number | null;
   selected: number | null;
   onSelect: (point: number | null) => void;
   onChangePoint: (index: number, point: Point) => void;
-  onAppend: (point: Point) => void;
+  /** adds a point at this index (points.length = at the end) */
+  onInsert: (index: number, point: Point) => void;
   onDelete: (index: number) => void;
 }
 
 export function Envelope(props: Props) {
-  const { points, keyframes, error, windowMs, semitones, playheadMs, playValue, selected } = props;
+  const { points, keyframes, error, windowMs, semitones, stepMs, division, playheadMs, playValue, selected } = props;
+  /** to the nearest step of the beat grid (whole ms), or whole ms without a grid */
+  const snap = (t: number) => (stepMs ? Math.round(Math.round(t / stepMs) * stepMs) : Math.round(t));
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(800);
@@ -118,6 +126,15 @@ export function Envelope(props: Props) {
         line(ctx, PAD.left, yOf(v), right, yOf(v), COLORS.gridMajor);
         ctx.fillStyle = COLORS.label;
         ctx.fillText(String(v), PAD.left - 8, yOf(v));
+      }
+    }
+
+    // beat grid: a line per step (when they are not too dense), stronger per beat
+    if (stepMs) {
+      const stepPx = (stepMs / windowMs) * plotW;
+      for (let k = 0; k * stepMs <= windowMs + 1e-6; k++) {
+        const beat = k % division === 0;
+        if (beat || stepPx >= 6) line(ctx, xOf(k * stepMs), PAD.top, xOf(k * stepMs), PAD.top + plotH, beat ? COLORS.beatLine : COLORS.stepLine);
       }
     }
 
@@ -239,7 +256,7 @@ export function Envelope(props: Props) {
 
   const onPointerMove = (e: React.PointerEvent) => {
     const { x, y } = pos(e);
-    const t = Math.max(0, Math.round(tOf(x)));
+    const t = Math.max(0, snap(tOf(x)));
     const v = Math.min(VALUE_MAX, Math.max(0, Math.round(vOf(y))));
     setHover({ t, v, onHandle: hitHandle(x, y) !== null });
     if (drag === null) return;
@@ -257,10 +274,11 @@ export function Envelope(props: Props) {
   const onDoubleClick = (e: React.MouseEvent) => {
     const { x, y } = pos(e);
     if (hitHandle(x, y) !== null) return;
-    const end = points.length ? points[points.length - 1][0] : 0;
-    const t = Math.round(tOf(x));
+    const t = Math.max(0, snap(tOf(x)));
     const v = Math.min(VALUE_MAX, Math.max(0, Math.round(vOf(y))));
-    props.onAppend([Math.max(end, t), v]); // left of the last point: at its time
+    // between points: inserted there, keeping the times in order; after the last one: appended
+    const index = points.findIndex(([pt]) => pt > t);
+    props.onInsert(index < 0 ? points.length : index, [t, v]);
   };
 
   const onContextMenu = (e: React.MouseEvent) => {
@@ -299,7 +317,7 @@ export function Envelope(props: Props) {
             {semitones > 0 && <span>+{((hover.v * semitones) / VALUE_MAX).toFixed(1)} st</span>}
           </>
         ) : (
-          <span className="hint">drag a point · double-click to add a point (left of the last one: at its time) · right-click or Del removes a point</span>
+          <span className="hint">drag a point · double-click to add a point · right-click or Del removes a point</span>
         )}
       </div>
     </div>

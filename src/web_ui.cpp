@@ -1,6 +1,7 @@
 #include "web_ui.h"
 #include "app.h"
 #include "config.h"
+#include "tempo.h"
 #include "wifi_manager.h"
 #include <WebServer.h>
 
@@ -41,6 +42,8 @@ static void handleStatus () {
     doc["value"] = appValue ();
     doc["preset"] = appPreset ();
     doc["presetNumber"] = appPresetNumber ();
+    doc["bpm"] = tempoBpm ();
+    doc["midiClock"] = tempoClock ();
     wifiStatus (doc["wifi"].to<JsonObject> ());
     sendJson (200, doc);
 }
@@ -66,19 +69,34 @@ static void handlePlay () {
     bool ok;
     if (points.isEmpty ()) {
         ok = appPlay (name.c_str (), error);
-    } else { // the points of the sequence being edited, not the saved ones
+    } else { // the sequence being edited (points or { division, points }), not the saved one
         JsonDocument doc;
         DeserializationError parseError = deserializeJson (doc, points);
         if (parseError) {
             sendError (400, String ("points: ") + parseError.c_str ());
             return;
         }
-        ok = appPlayPoints (name.c_str (), doc.as<JsonArrayConst> (), error);
+        ok = appPlaySequence (name.c_str (), doc.as<JsonVariantConst> (), error);
     }
     if (ok)
         sendOk ();
     else
         sendError (400, error);
+}
+
+// {"bpm": n}: sets the tempo (the web UI's tap button taps in the browser and sends the result)
+static void handlePostTempo () {
+    JsonDocument doc;
+    if (deserializeJson (doc, body ()) || !doc["bpm"].is<float> ()) {
+        sendError (400, "expected {\"bpm\": number}");
+        return;
+    }
+    if (tempoClock ()) {
+        sendError (409, "the tempo follows the MIDI clock");
+        return;
+    }
+    tempoSetBpm (doc["bpm"]);
+    sendOk ();
 }
 
 static void handleGetWifi () {
@@ -120,6 +138,7 @@ void webBegin () {
     server.on ("/api/config", HTTP_GET, handleGetConfig);
     server.on ("/api/config", HTTP_POST, handlePostConfig);
     server.on ("/api/play", HTTP_POST, handlePlay);
+    server.on ("/api/tempo", HTTP_POST, handlePostTempo);
     server.on ("/api/wifi", HTTP_GET, handleGetWifi);
     server.on ("/api/wifi", HTTP_POST, handlePostWifi);
     server.on ("/api/wifi/forget", HTTP_POST, handleForgetWifi);

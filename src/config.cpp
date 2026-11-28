@@ -1,10 +1,12 @@
 #include "config.h"
 #include "sequence.h"
+#include "tempo.h"
 #include <LittleFS.h>
 
 #define CONFIG_PATH "/config.json"
 #define DEFAULT_MIDI_CHANNEL 1
 #define DEFAULT_MIDI_CC 11 // Whammy treadle position
+#define TAP_LATENCY_MAX 1000
 
 // data/config.json, embedded via board_build.embed_txtfiles in platformio.ini
 extern const char defaultConfigJson[] asm ("_binary_data_config_json_start");
@@ -29,6 +31,15 @@ static bool validate (JsonDocument &doc, String &error) {
         return false;
     }
 
+    if (!doc["tempo"].isNull () && !doc["tempo"].is<JsonObject> ()) {
+        error = "'tempo' must be an object";
+        return false;
+    }
+    if (!validInt (doc["tempo"]["tapLatency"], -TAP_LATENCY_MAX, TAP_LATENCY_MAX)) {
+        error = "'tempo.tapLatency' must be -" + String (TAP_LATENCY_MAX) + ".." + String (TAP_LATENCY_MAX) + " ms";
+        return false;
+    }
+
     JsonObject sequences = doc["sequences"];
     if (sequences.isNull ()) {
         error = "'sequences' must be an object";
@@ -36,7 +47,11 @@ static bool validate (JsonDocument &doc, String &error) {
     }
     std::vector<Keyframe> keyframes;
     for (JsonPair seq : sequences) {
-        if (!buildKeyframes (seq.value (), 0, keyframes, error)) {
+        if (seq.value ().is<JsonObject> () && !validInt (seq.value ()["division"], 1, DIVISION_MAX)) {
+            error = "sequence '" + String (seq.key ().c_str ()) + "': 'division' must be 1.." + String (DIVISION_MAX);
+            return false;
+        }
+        if (!buildKeyframes (sequencePoints (seq.value ()), 0, keyframes, error)) {
             error = "sequence '" + String (seq.key ().c_str ()) + "': " + error;
             return false;
         }
@@ -47,6 +62,8 @@ static bool validate (JsonDocument &doc, String &error) {
     }
     for (JsonPair button : doc["buttons"].as<JsonObject> ()) {
         const char *seq = button.value ();
+        if (seq != nullptr && strcmp (seq, TAP_BUTTON_NAME) == 0) // tap tempo, not a sequence
+            continue;
         if (seq == nullptr || sequences[seq].isNull ()) {
             error = "button '" + String (button.key ().c_str ()) + "': unknown sequence";
             return false;
@@ -119,8 +136,8 @@ bool configMerge (const char *json, String &error) {
     JsonDocument candidate = config;
     for (JsonPair section : changes.as<JsonObject> ()) {
         String name = section.key ().c_str ();
-        if ((name != "sequences" && name != "buttons" && name != "midi") || !section.value ().is<JsonObject> ()) {
-            error = "only 'midi', 'sequences' and 'buttons' objects can be changed";
+        if ((name != "sequences" && name != "buttons" && name != "midi" && name != "tempo") || !section.value ().is<JsonObject> ()) {
+            error = "only 'midi', 'tempo', 'sequences' and 'buttons' objects can be changed";
             return false;
         }
         for (JsonPair entry : section.value ().as<JsonObject> ()) {
@@ -162,7 +179,7 @@ void configToString (String &out) {
     serializeJson (config, out);
 }
 
-JsonArrayConst configSequence (const char *name) {
+JsonVariantConst configSequence (const char *name) {
     return config["sequences"][name];
 }
 
@@ -197,4 +214,8 @@ int configMidiChannel () {
 
 int configMidiCC () {
     return config["midi"]["cc"] | DEFAULT_MIDI_CC;
+}
+
+int configTapLatency () {
+    return config["tempo"]["tapLatency"] | 0;
 }

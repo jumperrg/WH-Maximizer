@@ -9,13 +9,28 @@ import { PointEditor } from './components/PointEditor';
 import { WifiCard } from './components/WifiCard';
 import { formatConfig } from './format';
 import { DeviceStatus, HttpDevice } from './http';
-import { buildKeyframes, endAtZero, Keyframe, validateConfig, valueAt } from './sequence';
+import { buildKeyframes, endAtZero, Keyframe, makeSequence, seqDivision, seqPoints, validateConfig, valueAt } from './sequence';
 import { DeviceSerial, serialSupported } from './serial';
 import { uniqueName } from './names';
-import { Config, DEFAULT_MIDI_CC, DEFAULT_MIDI_CHANNEL, DEVICE_BUTTONS, Point } from './types';
+import {
+  BPM_MAX,
+  BPM_MIN,
+  clampBpm,
+  DIVISIONS,
+  divisionOf,
+  formatBeats,
+  REFERENCE_BPM,
+  stepMs,
+  TAP_BUTTON_NAME,
+  TAP_LATENCY_MAX,
+  TapTempo,
+} from './tempo';
+import { Config, DEFAULT_MIDI_CC, DEFAULT_MIDI_CHANNEL, DEVICE_BUTTONS, Point, Sequence } from './types';
 
 const STORAGE_KEY = 'whammy-mini-config';
 const GRID_KEY = 'whammy-mini-grid';
+const BPM_KEY = 'whammy-mini-bpm';
+const BPM_SEND_DELAY_MS = 200; // dragging the BPM input sends only the value it stops at
 const DEFAULT_CONFIG = firmwareDefault as unknown as Config;
 
 function loadStored(): Config {
@@ -23,7 +38,7 @@ function loadStored(): Config {
     const raw = localStorage.getItem(STORAGE_KEY);
     const stored = raw ? (JSON.parse(raw) as Config) : null;
     // older versions stored jump / ramp steps instead of [ms, value] points: start from the default then
-    if (stored && Object.values(stored.sequences ?? {}).every((p) => p.every(Array.isArray))) return stored;
+    if (stored && Object.values(stored.sequences ?? {}).every((s) => seqPoints(s).every(Array.isArray))) return stored;
   } catch {
     /* ignore */
   }
@@ -50,13 +65,13 @@ function deviceBase() {
 interface Device {
   readConfig(): Promise<Config>;
   writeConfig(config: Config): Promise<void>;
-  play(name: string, points?: Point[]): Promise<void>;
+  play(name: string, sequence?: Sequence): Promise<void>;
+  setBpm(bpm: number): Promise<void>;
 }
 
 interface Playback {
   sequence: string;
   keyframes: Keyframe[];
-  start: number;
 }
 
 export default function App() {
@@ -74,6 +89,15 @@ export default function App() {
   const [playheadMs, setPlayheadMs] = useState<number | null>(null);
   const [value, setValue] = useState(0);
   const valueRef = useRef(0);
+  // tempo: the preview plays at it, and it is sent to / taken from the board
+  const [bpm, setBpmState] = useState(() => clampBpm(Number(localStorage.getItem(BPM_KEY)) || REFERENCE_BPM));
+  const bpmRef = useRef(bpm);
+  bpmRef.current = bpm;
+  const [midiClock, setMidiClock] = useState(false); // the board follows a MIDI clock: its tempo cannot be set
+  const [beatOrigin, setBeatOrigin] = useState(0); // restarts the beat flash of the preview on a tap
+  const tapTempo = useRef(new TapTempo()).current;
+  const bpmSendTimer = useRef<ReturnType<typeof setTimeout>>();
+  const lastDeviceBpm = useRef<number | null>(null);
   const [toast, setToast] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
   const serial = useRef(new DeviceSerial()).current;
@@ -83,7 +107,8 @@ export default function App() {
   const [deviceStatus, setDeviceStatus] = useState<DeviceStatus | null>(null);
   const device: Device | null = wifiDevice ?? (connected ? serial : null);
 
-  const points = config.sequences[selectedSeq] ?? [];
+  const points = seqPoints(config.sequences[selectedSeq]);
+  const division = seqDivision(config.sequences[selectedSeq]);
   const errors = useMemo(() => validateConfig(config), [config]);
 
   const { keyframes, error } = useMemo(() => {
@@ -98,10 +123,16 @@ export default function App() {
   // ---------- persistence / selection ----------
   useEffect(() => localStorage.setItem(STORAGE_KEY, JSON.stringify(config)), [config]);
   useEffect(() => localStorage.setItem(GRID_KEY, String(semitones)), [semitones]);
+  useEffect(() => localStorage.setItem(BPM_KEY, String(bpm)), [bpm]);
 
   useEffect(() => {
     if (!config.sequences[selectedSeq]) setSelectedSeq(Object.keys(config.sequences)[0] ?? '');
   }, [config, selectedSeq]);
+
+  // the list scrolls: keep the selected sequence visible (e.g. a new one at the bottom)
+  useEffect(() => {
+    document.querySelector('.seq-list li.active')?.scrollIntoView({ block: 'nearest' });
+  }, [selectedSeq]);
 
   useEffect(() => {
     setSelectedPoint(null);
@@ -115,13 +146,17 @@ export default function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  // ---------- preview playback (same as the firmware: restarts from the current value) ----------
+  // ---------- preview playback (same as the firmware: restarts from the current value, speed = tempo) ----------
   useEffect(() => {
     if (!playback) return;
     let raf = 0;
     const end = playback.keyframes[playback.keyframes.length - 1].t;
+    let t = 0; // sequence ms
+    let last = performance.now();
     const tick = () => {
-      const t = performance.now() - playback.start;
+      const now = performance.now();
+      t += ((now - last) * bpmRef.current) / REFERENCE_BPM; // a tempo change only changes the speed from here on
+      last = now;
       const v = valueAt(playback.keyframes, t);
       valueRef.current = v;
       setValue(v);
@@ -138,11 +173,11 @@ export default function App() {
   }, [playback]);
 
   const preview = (sequence: string) => {
-    const p = config.sequences[sequence];
+    const p = config.sequences[sequence] && seqPoints(config.sequences[sequence]);
     if (!p) return;
     try {
       const kf = buildKeyframes(p, valueRef.current);
-      setPlayback({ sequence, keyframes: kf, start: performance.now() });
+      setPlayback({ sequence, keyframes: kf });
     } catch (e) {
       setToast({ kind: 'error', text: (e as Error).message });
     }
@@ -154,14 +189,70 @@ export default function App() {
     if (device) void deviceAction('play', () => device.play(selectedSeq, config.sequences[selectedSeq]));
   };
 
+  // ---------- tempo ----------
+  const sendBpm = (next: number) => {
+    clearTimeout(bpmSendTimer.current);
+    if (!device || midiClock) return;
+    bpmSendTimer.current = setTimeout(() => {
+      lastDeviceBpm.current = next; // not taken back from the status as a change on the board
+      void deviceAction('tempo', () => device.setBpm(next));
+    }, BPM_SEND_DELAY_MS);
+  };
+
+  const setBpm = (next: number) => {
+    next = clampBpm(next);
+    setBpmState(next);
+    sendBpm(next);
+  };
+
+  const tap = () => {
+    if (midiClock) {
+      setToast({ kind: 'error', text: 'the board follows the MIDI clock, taps are ignored' });
+      return;
+    }
+    const now = performance.now();
+    const tapped = tapTempo.tap(now);
+    if (tapped === undefined) return; // bounce
+    setBeatOrigin(now + (config.tempo?.tapLatency ?? 0));
+    if (tapped !== null) setBpm(Math.round(tapped * 10) / 10);
+  };
+
+  // the board's tempo (tapped there, or the MIDI clock) replaces the one here when it changes
+  const adoptDeviceTempo = (deviceBpm: number | undefined, clock: boolean) => {
+    setMidiClock(clock);
+    if (deviceBpm === undefined) return;
+    deviceBpm = Math.round(deviceBpm * 10) / 10;
+    if (deviceBpm !== lastDeviceBpm.current) setBpmState(deviceBpm);
+    lastDeviceBpm.current = deviceBpm;
+  };
+
+  useEffect(() => {
+    if (deviceStatus) adoptDeviceTempo(deviceStatus.bpm, deviceStatus.midiClock ?? false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [deviceStatus]);
+
   // ---------- config editing ----------
   const update = (fn: (c: Config) => Config) => setConfig((c) => fn(structuredClone(c)));
 
   const setPoints = (next: Point[]) =>
     update((c) => {
-      c.sequences[selectedSeq] = endAtZero(next);
+      c.sequences[selectedSeq] = makeSequence(endAtZero(next), seqDivision(c.sequences[selectedSeq]));
       return c;
     });
+
+  /** steps per beat of the selected sequence, 0 = none (starts at once, no snapping) */
+  const setDivision = (d: number) =>
+    update((c) => {
+      c.sequences[selectedSeq] = makeSequence(seqPoints(c.sequences[selectedSeq]), d);
+      return c;
+    });
+
+  /** moves the points to the nearest steps of the grid */
+  const quantize = () => {
+    const step = stepMs(division);
+    if (!step) return;
+    setPoints(points.map(([t, v]) => [Math.round(Math.round(t / step) * step), v]));
+  };
 
   const addSequence = () => {
     const name = uniqueName('sequence', names);
@@ -179,7 +270,7 @@ export default function App() {
   const addArp = (options: ArpOptions) => {
     const name = uniqueName(arpName(options), names);
     update((c) => {
-      c.sequences[name] = endAtZero(buildArp(options));
+      c.sequences[name] = makeSequence(endAtZero(buildArp(options)), divisionOf(options.noteMs));
       return c;
     });
     setSelectedSeq(name);
@@ -206,6 +297,10 @@ export default function App() {
   const renameSequence = (to: string) => {
     to = to.trim();
     if (!to || to === selectedSeq) return;
+    if (to === TAP_BUTTON_NAME) {
+      setToast({ kind: 'error', text: `"${TAP_BUTTON_NAME}" is the name of the tap tempo button` });
+      return;
+    }
     if (config.sequences[to]) {
       setToast({ kind: 'error', text: `a sequence "${to}" already exists` });
       return;
@@ -224,6 +319,14 @@ export default function App() {
       c.buttons = { ...(c.buttons ?? {}) };
       if (sequence) c.buttons[button] = sequence;
       else delete c.buttons[button];
+      return c;
+    });
+
+  const setTapLatency = (v: number | undefined) =>
+    update((c) => {
+      if (v === undefined || v === 0) delete c.tempo?.tapLatency;
+      else c.tempo = { ...(c.tempo ?? {}), tapLatency: v };
+      if (c.tempo && Object.keys(c.tempo).length === 0) delete c.tempo;
       return c;
     });
 
@@ -306,6 +409,11 @@ export default function App() {
       }
       await serial.connect();
       setConnected(true);
+      // older firmware does not answer "bpm": keep the tempo of the page then
+      serial.readTempo().then(
+        (t) => adoptDeviceTempo(t.bpm, t.midiClock),
+        () => {},
+      );
       setToast({ kind: 'ok', text: 'connected' });
     });
 
@@ -323,6 +431,16 @@ export default function App() {
     });
 
   // ---------- render ----------
+  const formatLength = (kf: Keyframe[]) => {
+    const ms = kf[kf.length - 1].t;
+    const text = `${ms} ms · ${formatBeats(ms)}`;
+    return bpm === REFERENCE_BPM ? text : `${text} · ${Math.round((ms * REFERENCE_BPM) / bpm)} ms at ${Math.round(bpm)} BPM`;
+  };
+  const speed = bpm / REFERENCE_BPM;
+  const tempoHint = midiClock
+    ? 'The board follows the MIDI clock it receives.'
+    : `Sequences are written at ${REFERENCE_BPM} BPM` +
+      (speed === 1 ? '.' : ` and play ${speed > 1 ? 'faster' : 'slower'} now (×${speed.toFixed(2)}).`);
   const buttonNames = [...new Set([...DEVICE_BUTTONS, ...Object.keys(config.buttons ?? {})])];
   const buttonsOf = (seq: string) => buttonNames.filter((b) => config.buttons?.[b] === seq);
 
@@ -415,7 +533,7 @@ export default function App() {
                         {b}
                       </span>
                     ))}
-                    <span className="count">{config.sequences[n].length}</span>
+                    <span className="count">{seqPoints(config.sequences[n]).length}</span>
                   </span>
                 </li>
               ))}
@@ -434,6 +552,7 @@ export default function App() {
                 <span>{b}</span>
                 <select value={config.buttons?.[b] ?? ''} onChange={(e) => setButton(b, e.target.value)}>
                   <option value="">— none —</option>
+                  <option value={TAP_BUTTON_NAME}>⏱ Tap tempo</option>
                   {names.map((n) => (
                     <option key={n} value={n}>
                       {n}
@@ -442,6 +561,41 @@ export default function App() {
                 </select>
               </label>
             ))}
+          </section>
+
+          <section className="card">
+            <h2>Tempo</h2>
+            <div className="tempo-row">
+              <NumberInput
+                className="bpm-input"
+                value={bpm}
+                min={BPM_MIN}
+                max={BPM_MAX}
+                integer={false}
+                dragScale={0.5}
+                onChange={(v) => v && setBpm(Math.round(v * 10) / 10)}
+                title={midiClock ? 'set by the MIDI clock the board receives' : 'beats per minute'}
+              />
+              <span className="unit">BPM</span>
+              <button className="tap-button" onClick={tap} disabled={midiClock} title="tap the beat (the last 4 intervals are averaged)">
+                Tap
+              </button>
+            </div>
+            <label className="field" title="latency compensation: the beat comes this many ms after a tap (negative: before it); saved in the config">
+              <span>Tap latency</span>
+              <span className="field-value">
+                <NumberInput
+                  value={config.tempo?.tapLatency}
+                  placeholder="0"
+                  min={-TAP_LATENCY_MAX}
+                  max={TAP_LATENCY_MAX}
+                  allowEmpty
+                  onChange={setTapLatency}
+                />
+                <span className="unit">ms</span>
+              </span>
+            </label>
+            <p className="hint">{tempoHint}</p>
           </section>
 
           <section className="card">
@@ -476,6 +630,11 @@ export default function App() {
             <div className="card">
               <div className="editor-head">
                 <SequenceName key={selectedSeq} name={selectedSeq} onRename={renameSequence} />
+                {keyframes && (
+                  <span className="seq-length" title={`length at ${REFERENCE_BPM} BPM, and at the current tempo`}>
+                    {formatLength(keyframes)}
+                  </span>
+                )}
                 <div className="toolbar">
                   <label className="inline" title="y axis marks: the 0..127 range as 12 or 24 semitones (Whammy shift range)">
                     <span>Grid</span>
@@ -485,6 +644,25 @@ export default function App() {
                       <option value={24}>24 st</option>
                     </select>
                   </label>
+                  <label
+                    className="inline"
+                    title="beat grid: steps per beat; the sequence starts on the next step of the tap tempo / MIDI clock and points snap to the steps"
+                  >
+                    <span>Steps</span>
+                    <select value={division} onChange={(e) => setDivision(Number(e.target.value))}>
+                      <option value={0}>free</option>
+                      {DIVISIONS.map((d) => (
+                        <option key={d.division} value={d.division}>
+                          {d.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {division > 0 && (
+                    <button onClick={quantize} title="move the points to the nearest steps">
+                      Quantize
+                    </button>
+                  )}
                   <label className="inline" title="length of the time axis">
                     <span>Window</span>
                     <NumberInput value={windowMs} min={10} max={600000} dragScale={10} onChange={(v) => v && setWindowMs(v)} />
@@ -524,14 +702,16 @@ export default function App() {
                 error={error}
                 windowMs={windowMs}
                 semitones={semitones}
+                stepMs={stepMs(division)}
+                division={division}
                 playheadMs={playback?.sequence === selectedSeq ? playheadMs : null}
                 playValue={playback?.sequence === selectedSeq ? value : null}
                 selected={selectedPoint}
                 onSelect={setSelectedPoint}
                 onChangePoint={(i, p) => setPoints(points.map((x, j) => (j === i ? p : x)))}
-                onAppend={(p) => {
-                  setPoints([...points, p]);
-                  setSelectedPoint(points.length);
+                onInsert={(i, p) => {
+                  setPoints([...points.slice(0, i), p, ...points.slice(i)]);
+                  setSelectedPoint(i);
                 }}
                 onDelete={(i) => {
                   setPoints(points.filter((_, j) => j !== i));
@@ -557,8 +737,16 @@ export default function App() {
             <h2>Screen</h2>
             <DevicePreview
               value={value}
+              bpm={bpm}
+              midiClock={midiClock}
+              beatOrigin={beatOrigin}
+              tapLatency={config.tempo?.tapLatency ?? 0}
               buttons={DEVICE_BUTTONS.map((name) => ({ name, sequence: config.buttons?.[name] }))}
-              onPress={(b) => config.buttons?.[b] && preview(config.buttons[b])}
+              onPress={(b) => {
+                const seq = config.buttons?.[b];
+                if (seq === TAP_BUTTON_NAME) tap();
+                else if (seq) preview(seq);
+              }}
             />
           </section>
           {wifiDevice && (

@@ -1,6 +1,6 @@
 // HTTP connection to the controller's web server (src/web_ui.h). Used when the UI is served by the board,
 // or with ?device=<ip> from the dev server.
-import { Config, Point } from './types';
+import { Config, Sequence } from './types';
 
 export interface WifiStatus {
   mode: 'off' | 'connecting' | 'station' | 'ap';
@@ -15,6 +15,8 @@ export interface DeviceStatus {
   value: number;
   preset: string;
   presetNumber: number;
+  bpm?: number; // firmware with tap tempo / MIDI clock
+  midiClock?: boolean; // the tempo comes from the MIDI clock, it cannot be set
   wifi: WifiStatus;
 }
 
@@ -54,9 +56,13 @@ export class HttpDevice {
     await this.call('/api/config', JSON.stringify(config));
   }
 
-  /** with points: plays these instead of the device's saved version */
-  async play(name: string, points?: Point[]) {
-    await this.call(`/api/play?name=${encodeURIComponent(name)}`, points ? JSON.stringify(points) : '');
+  /** with a sequence: plays it instead of the device's saved version */
+  async play(name: string, sequence?: Sequence) {
+    await this.call(`/api/play?name=${encodeURIComponent(name)}`, sequence ? JSON.stringify(sequence) : '');
+  }
+
+  async setBpm(bpm: number) {
+    await this.call('/api/tempo', JSON.stringify({ bpm }));
   }
 
   async saveWifi(settings: WifiSettings) {

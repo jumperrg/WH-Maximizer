@@ -410,7 +410,10 @@ label.inline {
 .seq-list {
   list-style: none;
   margin: 0 -6px;
-  padding: 0;
+  padding: 0 4px 0 0;
+  max-height: 340px; /* about 9 sequences, the rest scrolls */
+  overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -819,4 +822,58 @@ pre.json {
 * {
   scrollbar-width: thin;
   scrollbar-color: var(--surface-3) transparent;
+}
+
+/* ---------- tempo ---------- */
+.tempo-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0;
+}
+.tempo-row .tap-button {
+  margin-left: auto;
+  min-width: 72px;
+}
+.tempo-row .tap-button:active:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.card .hint {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.seq-length {
+  margin-right: auto;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+/* like the firmware: the tempo at the top right of the screen, brighter on the beat */
+.screen-tempo {
+  position: absolute;
+  top: 26px;
+  right: 8px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: #c6c6c6;
+  animation-name: beat;
+  animation-iteration-count: infinite;
+  animation-timing-function: step-end;
+}
+@keyframes beat {
+  0% {
+    color: #fff;
+  }
+  12% {
+    color: #c6c6c6;
+  }
+}
+.field-value {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }

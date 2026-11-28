@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ArpDirection, ArpOptions, maxRepeats, SCALES, ScaleName } from '../arp';
+import { NOTE_VALUES, REFERENCE_BPM } from '../tempo';
 import { NumberInput } from './inputs';
 
 /** creates a new sequence that steps through a scale (src/arp.ts) */
@@ -7,7 +8,7 @@ export function ArpCard({ onCreate }: { onCreate: (options: ArpOptions) => void 
   const [options, setOptions] = useState<ArpOptions>({
     scale: 'pentatonicMinor',
     range: 24,
-    noteMs: 150,
+    noteMs: 125, // 1/16 at REFERENCE_BPM: the sequence gets division 4
     direction: 'up',
     repeats: 1,
   });
@@ -41,6 +42,23 @@ export function ArpCard({ onCreate }: { onCreate: (options: ArpOptions) => void 
           <option value="up">Up</option>
           <option value="down">Down</option>
           <option value="upDown">Up-down</option>
+        </select>
+      </label>
+      <label className="field" title={`note length at ${REFERENCE_BPM} BPM, the sequence follows the tempo`}>
+        <span>Note</span>
+        <select
+          value={NOTE_VALUES.find((n) => Math.round(n.ms) === options.noteMs)?.label ?? ''}
+          onChange={(e) => {
+            const note = NOTE_VALUES.find((n) => n.label === e.target.value);
+            if (note) set('noteMs', Math.round(note.ms));
+          }}
+        >
+          <option value="">custom</option>
+          {NOTE_VALUES.map((n) => (
+            <option key={n.label} value={n.label}>
+              {n.label} ({Math.round(n.ms)} ms)
+            </option>
+          ))}
         </select>
       </label>
       <label className="field">

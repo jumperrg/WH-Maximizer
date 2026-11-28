@@ -14,9 +14,12 @@
 #define ARROW_COLOR TFT_WHITE
 #define ARROW_BUTTON_COLOR 0x2945  // dark grey slot behind the arrow
 #define ARROW_RING_COLOR 0x7BEF    // its border
+#define TAP_BEAT_COLOR TFT_RED     // TAP button on the beat
+#define TAP_CLOCK_COLOR 0x03EF     // its border while the MIDI clock sets the tempo (dark cyan)
 // per board (build_flags in platformio.ini): STATUS_FONT (TFT_eSPI font number), NUMBER_SIZE (text size of the number),
 // SEQUENCE_PANEL_HEIGHT (pixels, 0 / not set = no panel), PRESET_FONT (preset name, top left in the panel),
-// PRESET_ARROWS (arrow buttons, tall slots, at both ends of the panel)
+// PRESET_ARROWS (arrow buttons, tall slots, at both ends of the panel),
+// TAP_BUTTON (tap tempo button with the BPM at the top right; without it only the BPM is shown there)
 #ifndef SEQUENCE_PANEL_HEIGHT
 #define SEQUENCE_PANEL_HEIGHT 0
 #endif
@@ -29,6 +32,10 @@
 #define ARROW_HEIGHT 60
 #define ARROW_MARGIN 8   // from the screen edge to the slot
 #define ARROW_TOUCH 70   // width of the touch area of each arrow from the screen edge
+#define TAP_WIDTH 84     // TAP button
+#define TAP_HEIGHT 60
+#define TAP_MARGIN 8     // from the screen edge and the status line
+#define TAP_TOUCH 16     // the touch area reaches this far around the button
 #ifdef PRESET_ARROWS
 #define GRAPH_MARGIN (ARROW_MARGIN + ARROW_WIDTH + PANEL_PADDING) // graph between the arrows
 #else
@@ -58,6 +65,9 @@ static int lastBarHeight = -1;
 static int lastNumber = -1;
 static String statusTop, statusBottom;
 static bool statusChanged = true;
+static int tempoBpm = 0;
+static bool tempoClock = false, tempoBeat = false;
+static bool tempoChanged = true;
 
 // sequence panel
 struct Point {
@@ -68,6 +78,15 @@ static int16_t areaTop[TFT_WIDTH]; // top of the area under the line per column,
 static unsigned long graphMs = 0; // duration of the sequence
 static int playheadX = -1, lastPlayheadX = -1; // -1 = none
 static bool graphChanged = true;
+
+// tempo box: the TAP button / the BPM text
+static int tempoX () { return TFT_WIDTH - TAP_MARGIN - TAP_WIDTH; }
+static int tempoY () { return STATUS_MARGIN + statusHeight + TAP_MARGIN; }
+#ifdef TAP_BUTTON
+static int tempoHeight () { return TAP_HEIGHT; }
+#else
+static int tempoHeight () { return statusHeight; }
+#endif
 
 static int graphLeft () { return GRAPH_MARGIN; }
 static int graphRight () { return TFT_WIDTH - 1 - GRAPH_MARGIN; }
@@ -131,6 +150,47 @@ void displaySetStatus (const String &top, const String &bottom) {
     statusChanged = true;
 }
 
+void displaySetTempo (int bpm, bool clock, bool beat) {
+    if (bpm == tempoBpm && clock == tempoClock && beat == tempoBeat)
+        return;
+    tempoBpm = bpm;
+    tempoClock = clock;
+    tempoBeat = beat;
+    tempoChanged = true;
+}
+
+bool displayTapAt (int x, int y) {
+#ifdef TAP_BUTTON
+    return x >= tempoX () - TAP_TOUCH && y >= tempoY () - TAP_TOUCH && y < tempoY () + TAP_HEIGHT + TAP_TOUCH;
+#else
+    return false;
+#endif
+}
+
+// drawn shifted by (ox, oy)
+static void drawTempo (int ox, int oy) {
+    int x = tempoX () + ox, y = tempoY () + oy;
+    strip.setTextSize (1);
+#ifdef TAP_BUTTON
+    // "TAP" (or "MIDI" while the clock sets the tempo) over the BPM; flashes on the beat
+    strip.fillRoundRect (x, y, TAP_WIDTH, TAP_HEIGHT, 10, tempoBeat ? TAP_BEAT_COLOR : ARROW_BUTTON_COLOR);
+    strip.drawRoundRect (x, y, TAP_WIDTH, TAP_HEIGHT, 10, tempoClock ? TAP_CLOCK_COLOR : ARROW_RING_COLOR);
+    strip.setTextColor (ARROW_COLOR);
+    strip.setTextDatum (TC_DATUM);
+    strip.setTextFont (2);
+    strip.drawString (tempoClock ? "MIDI" : "TAP", x + TAP_WIDTH / 2, y + 6);
+    strip.setTextDatum (BC_DATUM);
+    strip.setTextFont (4);
+    strip.drawNumber (tempoBpm, x + TAP_WIDTH / 2, y + TAP_HEIGHT - 4);
+#else
+    // "120 BPM" / "120 MIDI", brighter on the beat
+    strip.setTextColor (tempoBeat ? NUMBER_COLOR : STATUS_COLOR);
+    strip.setTextDatum (TR_DATUM);
+    strip.setTextFont (STATUS_FONT);
+    strip.drawString (String (tempoBpm) + (tempoClock ? " MIDI" : " BPM"), TFT_WIDTH - TAP_MARGIN + ox, y);
+#endif
+}
+
 void displaySetSequence (const std::vector<Keyframe> &keyframes) {
     if (SEQUENCE_PANEL_HEIGHT == 0)
         return;
@@ -139,7 +199,11 @@ void displaySetSequence (const std::vector<Keyframe> &keyframes) {
     int w = graphRight () - graphLeft (), h = graphBottom () - graphTop ();
     auto px = [&] (unsigned long t) { return (int16_t) (graphLeft () + (graphMs ? (long long) t * w / graphMs : 0)); };
     auto py = [&] (float v) { return (int16_t) (graphBottom () - (int) (v * h / VALUE_MAX + 0.5f)); };
-    for (size_t i = 0; i < keyframes.size (); i++) {
+    // keyframes start at the current value; when the first point is at 0 ms too, the value jumps from it at once:
+    // not part of the sequence's shape (it would be a vertical line at the left edge that depends on the last value).
+    // A first point after 0 ms is a glide from the current value and stays in the graph.
+    size_t first = keyframes.size () >= 2 && keyframes[1].t == 0 ? 1 : 0;
+    for (size_t i = first; i < keyframes.size (); i++) {
         const Keyframe &k = keyframes[i];
         graph.push_back ({ px (k.t), py (k.value) });
     }
@@ -243,6 +307,8 @@ static void drawStrip (int x0, int x1, int y0) {
         strip.setTextDatum (TC_DATUM);
         strip.drawString (statusTop, TFT_WIDTH / 2 + ox, STATUS_MARGIN + oy);
     }
+    if (y0 + rows > tempoY () && y0 < tempoY () + tempoHeight ())
+        drawTempo (ox, oy);
     if (SEQUENCE_PANEL_HEIGHT == 0 && y0 + rows > presetY - presetHeight && y0 < presetY) {
         strip.setTextFont (PRESET_FONT);
         strip.setTextDatum (BC_DATUM);
@@ -272,6 +338,8 @@ void displayShow (float value) {
             else
                 markRows (presetY - presetHeight - 1, presetY + 1);
         }
+        if (tempoChanged)
+            markRect (tempoX (), tempoY (), TFT_WIDTH, tempoY () + tempoHeight ());
         if (SEQUENCE_PANEL_HEIGHT > 0) {
             if (graphChanged) {
                 markRows (panelTop, TFT_HEIGHT);
@@ -297,5 +365,6 @@ void displayShow (float value) {
     lastNumber = number;
     lastPlayheadX = playheadX;
     statusChanged = false;
+    tempoChanged = false;
     graphChanged = false;
 }

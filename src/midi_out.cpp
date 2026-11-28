@@ -3,7 +3,7 @@
 #include <MIDI.h>
 
 // UART2 on free pins (MIDI_TX_GPIO / MIDI_RX_GPIO, build_flags in platformio.ini): its default pins (16 / 17)
-// collide with the T-Display (GPIO16 = TFT_DC) and with the WT32-SC01 PSRAM. RX is not used yet (MIDI in).
+// collide with the T-Display (GPIO16 = TFT_DC) and with the WT32-SC01 PSRAM. RX: the MIDI clock (tempo.cpp).
 
 // The MIDI library calls begin (31250) on the port, which would open UART2 on its default pins,
 // so it gets this wrapper that opens it on the pins above.

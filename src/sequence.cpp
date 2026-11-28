@@ -36,18 +36,24 @@ bool buildKeyframes (JsonArrayConst points, float startValue, std::vector<Keyfra
     return true;
 }
 
-void SequencePlayer::start (std::vector<Keyframe> &&newKeyframes) {
+void SequencePlayer::start (std::vector<Keyframe> &&newKeyframes, long delayMs) {
     keyframes = std::move (newKeyframes);
-    startMs = millis ();
+    lastMs = millis () + delayMs;
+    positionMs = 0;
     segment = 1;
     active = !keyframes.empty ();
 }
 
-bool SequencePlayer::update (float &value) {
+bool SequencePlayer::update (float &value, float speed) {
     if (!active)
         return false;
 
-    unsigned long t = millis () - startMs;
+    unsigned long now = millis ();
+    if ((long) (now - lastMs) < 0)
+        return false; // waits for its step
+    positionMs += (now - lastMs) * speed; // a tempo change only changes the speed from here on
+    lastMs = now;
+    float t = positionMs;
     size_t current = keyframes.size (); // segment that contains t, size () = past the last keyframe
     for (size_t i = 1; i < keyframes.size (); i++) {
         if (t < keyframes[i].t) {
@@ -72,6 +78,6 @@ bool SequencePlayer::update (float &value) {
         return true; // report the final value once
     }
     const Keyframe &a = keyframes[current - 1], &b = keyframes[current];
-    value = a.value + (b.value - a.value) * (t - a.t) / (float) (b.t - a.t); // b.t > t >= a.t
+    value = a.value + (b.value - a.value) * (t - a.t) / (b.t - a.t); // b.t > t >= a.t
     return true;
 }

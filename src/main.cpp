@@ -5,6 +5,7 @@
 #include "display.h"
 #include "midi_out.h"
 #include "sequence.h"
+#include "tempo.h"
 #include "touch.h"
 #include "web_ui.h"
 #include "wifi_manager.h"
@@ -37,17 +38,22 @@ String serialLine;
 
 // (re)starts a sequence from the beginning, also when another one is still running
 bool appPlay (const char *name, String &error) {
-    return appPlayPoints (name, configSequence (name), error);
+    return appPlaySequence (name, configSequence (name), error);
 }
 
-bool appPlayPoints (const char *name, JsonArrayConst points, String &error) {
+bool appPlaySequence (const char *name, JsonVariantConst sequence, String &error) {
+    int division = sequenceDivision (sequence);
+    if (division < 0 || division > DIVISION_MAX) {
+        error = String ("cannot play '") + name + "': 'division' must be 1.." + String (DIVISION_MAX);
+        return false;
+    }
     std::vector<Keyframe> keyframes;
-    if (!buildKeyframes (points, currentValue, keyframes, error)) {
+    if (!buildKeyframes (sequencePoints (sequence), currentValue, keyframes, error)) {
         error = String ("cannot play '") + name + "': " + error;
         return false;
     }
     displaySetSequence (keyframes);
-    player.start (std::move (keyframes));
+    player.start (std::move (keyframes), division ? tempoMsToNextStep (division) : 0); // on the grid of the beat
     currentPreset = name;
     selectedPreset = currentPreset;
     previewing = false;
@@ -77,7 +83,9 @@ void play (const char *name) {
 void buttonPressed (const char *button) {
     const char *seq = configButtonSequence (button);
     Serial.println (String (button) + " pressed -> " + (seq ? seq : "(not mapped)"));
-    if (seq)
+    if (seq && strcmp (seq, TAP_BUTTON_NAME) == 0)
+        tempoTap ();
+    else if (seq)
         play (seq);
 }
 
@@ -88,7 +96,10 @@ void printHelp () {
     Serial.println ("  get          print the current config");
     Serial.println ("  play <name>  play a sequence");
     Serial.println ("  play <name> [points]  play these points (not saved) under that name, e.g. play test [[0,0],[500,127]]");
+    Serial.println ("               or a sequence on the beat grid: play test {\"division\":4,\"points\":[[0,0],[125,127]]}");
     Serial.println ("  default      delete the saved config, go back to the built-in one");
+    Serial.println ("  tap          tap tempo (or map a button to \"" TAP_BUTTON_NAME "\" in \"buttons\")");
+    Serial.println ("  bpm [n]      print / set the tempo, sequences are written at " + String (REFERENCE_BPM) + " BPM");
     Serial.println ("  wifi         Wi-Fi status");
     Serial.println ("  wifi {json}  save Wi-Fi settings and reconnect, e.g. wifi {\"ssid\":\"home\",\"password\":\"secret\"}");
     Serial.println ("  wifi ap      forget the network, use the access point");
@@ -124,6 +135,8 @@ void handleCommand (String line) {
     } else if (line.startsWith ("play ")) {
         String name = line.substring (5);
         int pointsAt = name.indexOf (" [");
+        if (pointsAt < 0)
+            pointsAt = name.indexOf (" {");
         if (pointsAt < 0) {
             name.trim ();
             play (name.c_str ());
@@ -135,11 +148,23 @@ void handleCommand (String line) {
         name.trim ();
         if (parseError)
             Serial.println (String ("error: ") + parseError.c_str ());
-        else if (!appPlayPoints (name.c_str (), doc.as<JsonArrayConst> (), error))
+        else if (!appPlaySequence (name.c_str (), doc.as<JsonVariantConst> (), error))
             Serial.println (error);
     } else if (line == "default") {
         configRestoreDefault ();
         Serial.println ("ok, built-in config restored");
+    } else if (line == "tap") {
+        tempoTap ();
+    } else if (line == "bpm" || line.startsWith ("bpm ")) {
+        String arg = line.substring (3);
+        arg.trim ();
+        if (!arg.isEmpty ()) {
+            if (tempoClock ())
+                Serial.println ("the tempo follows the MIDI clock");
+            else
+                tempoSetBpm (arg.toFloat ());
+        }
+        Serial.printf ("%.1f BPM%s\n", tempoBpm (), tempoClock () ? " (MIDI clock)" : "");
     } else if (line == "wifi" || line.startsWith ("wifi ")) {
         handleWifiCommand (line.substring (4));
     } else {
@@ -175,7 +200,7 @@ void selectPreset (int step) {
 
     std::vector<Keyframe> keyframes;
     String error;
-    if (buildKeyframes (configSequence (selectedPreset.c_str ()), currentValue, keyframes, error))
+    if (buildKeyframes (sequencePoints (configSequence (selectedPreset.c_str ())), currentValue, keyframes, error))
         displaySetSequence (keyframes);
     else
         displaySetSequence ({});
@@ -183,6 +208,11 @@ void selectPreset (int step) {
 }
 
 void touchPressedAt (int x, int y) {
+    if (displayTapAt (x, y)) {
+        Serial.printf ("touch %d, %d (tap)\n", x, y);
+        tempoTap ();
+        return;
+    }
     int arrow = displayArrowAt (x, y);
     Serial.printf ("touch %d, %d%s\n", x, y, arrow < 0 ? " (left arrow)" : arrow > 0 ? " (right arrow)" : "");
 #ifdef PRESET_ARROWS
@@ -224,6 +254,7 @@ void setup () {
     displayBegin ();
     configBegin (); // mounts LittleFS
     midiBegin ();
+    tempoBegin ();
     wifiBegin ();
     webBegin ();
 #ifdef HAS_BUTTONS
@@ -257,12 +288,14 @@ void loop () {
         touchPressedAt (x, y);
 
     readSerial ();
+    tempoLoop ();
     wifiLoop ();
     webLoop ();
 
-    if (player.update (currentValue))
+    if (player.update (currentValue, tempoScale ()))
         midiSendValue (roundValue (currentValue));
     displaySetPosition (previewing ? -1 : player.position ());
     updateStatus ();
+    displaySetTempo ((int) (tempoBpm () + 0.5f), tempoClock (), tempoBeat ());
     displayShow (currentValue); // redraws only when the value or the status changed
 }

@@ -6,22 +6,28 @@
 
 #define FT6336_ADDRESS 0x38
 #define FT6336_TD_STATUS 0x02 // low nibble: number of touch points (0..2), followed by P1_XH, P1_XL, P1_YH, P1_YL
-#define TOUCH_POLL_MS 20      // also debounces: a touch has to be released for one poll before the next one counts
+#define TOUCH_POLL_MS 10      // the time of a touch is known to this (and the loop time)
+#define TOUCH_RELEASE_MS 60   // debounce: a touch ends only after no contact for this long, shorter gaps
+                              // (the finger rolling / bouncing on the glass) belong to the same touch
 
-static bool lastTouched = false;
-static unsigned long lastPoll = 0;
+enum TouchRead { TOUCH_NONE, TOUCH_DOWN, TOUCH_ERROR };
 
-static bool readTouched (int &x, int &y) {
+static bool touching = false;
+static unsigned long lastPoll = 0, lastContact = 0;
+
+static TouchRead readTouched (int &x, int &y) {
     Wire.beginTransmission (FT6336_ADDRESS);
     Wire.write (FT6336_TD_STATUS);
     if (Wire.endTransmission (false) != 0 || Wire.requestFrom (FT6336_ADDRESS, 5) != 5)
-        return false;
+        return TOUCH_ERROR;
     uint8_t r[5];
     for (uint8_t &b : r)
         b = Wire.read ();
     uint8_t points = r[0] & 0x0F;
-    if (points < 1 || points > 2) // 0x0F etc. = invalid
-        return false;
+    if (points == 0)
+        return TOUCH_NONE;
+    if (points > 2) // 0x0F etc. = invalid
+        return TOUCH_ERROR;
     x = ((r[1] & 0x0F) << 8) | r[2];
     y = ((r[3] & 0x0F) << 8) | r[4];
 #ifdef TOUCH_FLIP_X
@@ -30,7 +36,7 @@ static bool readTouched (int &x, int &y) {
 #ifdef TOUCH_FLIP_Y
     y = TFT_HEIGHT - 1 - y;
 #endif
-    return true;
+    return TOUCH_DOWN;
 }
 
 void touchBegin () {
@@ -44,10 +50,19 @@ bool touchPressed (int &x, int &y) {
     if (millis () - lastPoll < TOUCH_POLL_MS)
         return false;
     lastPoll = millis ();
-    bool touched = readTouched (x, y);
-    bool pressed = touched && !lastTouched;
-    lastTouched = touched;
-    return pressed;
+    TouchRead read = readTouched (x, y);
+    if (read == TOUCH_ERROR) // keeps the state: a glitch on the bus is neither a release nor a touch
+        return false;
+    if (read == TOUCH_NONE) {
+        if (touching && millis () - lastContact >= TOUCH_RELEASE_MS)
+            touching = false;
+        return false;
+    }
+    lastContact = millis ();
+    if (touching)
+        return false;
+    touching = true;
+    return true;
 }
 
 #else

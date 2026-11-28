@@ -1,5 +1,6 @@
 // Port of the firmware's buildKeyframes / SequencePlayer (src/sequence.cpp) - keep the semantics in sync.
-import { Config, MAX_POINTS, Point, VALUE_MAX } from './types';
+import { TAP_BUTTON_NAME, TAP_LATENCY_MAX } from './tempo';
+import { Config, DIVISION_MAX, MAX_POINTS, Point, Sequence, VALUE_MAX } from './types';
 
 export interface Keyframe {
   t: number; // ms since sequence start
@@ -27,6 +28,12 @@ export function buildKeyframes(points: Point[], startValue: number): Keyframe[] 
   return out;
 }
 
+export const seqPoints = (s: Sequence | undefined): Point[] => (Array.isArray(s) ? s : s?.points ?? []);
+/** steps per beat, 0 = no grid */
+export const seqDivision = (s: Sequence | undefined) => (s && !Array.isArray(s) ? s.division ?? 0 : 0);
+/** plain points without a division (as older configs) */
+export const makeSequence = (points: Point[], division: number): Sequence => (division ? { division, points } : points);
+
 /** every sequence ends at 0: adds a [time of the last point, 0] point when the last one is above 0 */
 export function endAtZero(points: Point[]): Point[] {
   const last = points[points.length - 1];
@@ -51,14 +58,18 @@ export function validateConfig(config: Config): string[] {
     v === undefined || (Number.isInteger(v) && (v as number) >= lo && (v as number) <= hi);
   if (!intIn(config.midi?.channel, 1, 16)) errors.push("'midi.channel' must be 1..16");
   if (!intIn(config.midi?.cc, 0, 127)) errors.push("'midi.cc' must be 0..127");
-  for (const [name, points] of Object.entries(config.sequences ?? {})) {
+  if (!intIn(config.tempo?.tapLatency, -TAP_LATENCY_MAX, TAP_LATENCY_MAX))
+    errors.push(`'tempo.tapLatency' must be -${TAP_LATENCY_MAX}..${TAP_LATENCY_MAX} ms`);
+  for (const [name, seq] of Object.entries(config.sequences ?? {})) {
+    if (!Array.isArray(seq) && !intIn(seq?.division, 1, DIVISION_MAX))
+      errors.push(`sequence '${name}': 'division' must be 1..${DIVISION_MAX}`);
     try {
-      buildKeyframes(points, 0);
+      buildKeyframes(Array.isArray(seq) ? seq : seq?.points, 0);
     } catch (e) {
       errors.push(`sequence '${name}': ${(e as Error).message}`);
     }
   }
   for (const [button, seq] of Object.entries(config.buttons ?? {}))
-    if (!config.sequences?.[seq]) errors.push(`button '${button}': unknown sequence`);
+    if (seq !== TAP_BUTTON_NAME && !config.sequences?.[seq]) errors.push(`button '${button}': unknown sequence`);
   return errors;
 }

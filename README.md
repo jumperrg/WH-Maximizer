@@ -1,3 +1,5 @@
+https://www.instagram.com/reel/DgBWK1KRMlJ/?utm_source=ig_web_copy_link&knvt=NTc4MTIwNjQ2YQ==
+
 # WH Maximizer
 
 An ESP32 MIDI controller that plays recorded MIDI CC sequences (sweeps, vibrato, trills, arpeggios) from foot buttons or a touch screen. It is made for driving the expression input of a pitch-shift pedal over MIDI.
@@ -15,11 +17,11 @@ The sequences are edited in a browser configurator. The board serves the configu
 
 ## Hardware
 
-| PlatformIO env           | Board                                   | Layout                                    |
-| ------------------------ | --------------------------------------- | ----------------------------------------- |
-| `ttgo-t-display`         | LilyGO TTGO T-Display (ST7789 135×240)  | two foot buttons                          |
-| `wt32-sc01`              | WT32-SC01 (ST7796S 320×480, touch)      | portrait, the touch screen is the button  |
-| `wt32-sc01-landscape`    | WT32-SC01                               | landscape, TAP column, foot button labels |
+| PlatformIO env        | Board                                  | Layout                                    |
+| --------------------- | -------------------------------------- | ----------------------------------------- |
+| `ttgo-t-display`      | LilyGO TTGO T-Display (ST7789 135×240) | two foot buttons                          |
+| `wt32-sc01`           | WT32-SC01 (ST7796S 320×480, touch)     | portrait, the touch screen is the button  |
+| `wt32-sc01-landscape` | WT32-SC01                              | landscape, TAP column, foot button labels |
 
 MIDI out is on UART2 (`MIDI_TX_GPIO`), and MIDI in (`MIDI_RX_GPIO`) is used for the clock. The pins and display options for each board are documented in [platformio.ini](platformio.ini).
 
@@ -38,7 +40,7 @@ Open the configurator:
 
 - **Access point:** join `WhammyMini-XXXX` (password `whammy123`) and open http://192.168.4.1
 - **Your network:** set it up in the Wi-Fi card, then open http://whammy.local or the IP shown on the display.
-- **USB:** run the dev server and use *Connect* (Web Serial, Chrome / Edge).
+- **USB:** run the dev server and use _Connect_ (Web Serial, Chrome / Edge).
 
 Development and the editor controls are described in [WEB UI/README.md](WEB%20UI/README.md):
 
@@ -53,14 +55,14 @@ npm run build   # writes ../data/index.html.gz
 
 At 115200 baud, one command per line:
 
-| Command                                  | Does                                      |
-| ---------------------------------------- | ----------------------------------------- |
-| `get`                                    | prints the config                         |
-| `{...}`                                  | merges this JSON into the config and saves it |
-| `play <name>`                            | plays a sequence                          |
-| `default`                                | restores the default config               |
-| `tap` / `bpm` / `bpm <n>`                | taps the tempo, shows or sets the BPM     |
-| `wifi {"ssid":"...","password":"..."}`   | joins a network (`wifi ap`: access point) |
+| Command                                | Does                                          |
+| -------------------------------------- | --------------------------------------------- |
+| `get`                                  | prints the config                             |
+| `{...}`                                | merges this JSON into the config and saves it |
+| `play <name>`                          | plays a sequence                              |
+| `default`                              | restores the default config                   |
+| `tap` / `bpm` / `bpm <n>`              | taps the tempo, shows or sets the BPM         |
+| `wifi {"ssid":"...","password":"..."}` | joins a network (`wifi ap`: access point)     |
 
 ## License
 

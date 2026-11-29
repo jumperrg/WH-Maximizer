@@ -1,6 +1,6 @@
-https://www.instagram.com/reel/DgBWK1KRMlJ/?utm_source=ig_web_copy_link&knvt=NTc4MTIwNjQ2YQ==
-
 # WH Maximizer
+
+[![Watch on Instagram](https://img.shields.io/badge/Watch_on-Instagram-E4405F?style=for-the-badge&logo=instagram&logoColor=white)](https://www.instagram.com/reel/DgBWK1KRMlJ/)
 
 An ESP32 MIDI controller that plays recorded MIDI CC sequences (sweeps, vibrato, trills, arpeggios) from foot buttons or a touch screen. It is made for driving the expression input of a pitch-shift pedal over MIDI.
 The sequences are edited in a browser configurator. The board serves the configurator itself over Wi-Fi, and it can also connect over USB.

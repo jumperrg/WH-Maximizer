@@ -4,6 +4,10 @@
 
 #include <Wire.h>
 
+#ifndef DISPLAY_ROTATION
+#define DISPLAY_ROTATION 2 // as in display.cpp
+#endif
+
 #define FT6336_ADDRESS 0x38
 #define FT6336_TD_STATUS 0x02 // low nibble: number of touch points (0..2), followed by P1_XH, P1_XL, P1_YH, P1_YL
 #define TOUCH_POLL_MS 10      // the time of a touch is known to this (and the loop time)
@@ -28,13 +32,25 @@ static TouchRead readTouched (int &x, int &y) {
         return TOUCH_NONE;
     if (points > 2) // 0x0F etc. = invalid
         return TOUCH_ERROR;
-    x = ((r[1] & 0x0F) << 8) | r[2];
-    y = ((r[3] & 0x0F) << 8) | r[4];
+    int rx = ((r[1] & 0x0F) << 8) | r[2]; // in rotation 0: 0 .. TFT_WIDTH - 1, 0 .. TFT_HEIGHT - 1
+    int ry = ((r[3] & 0x0F) << 8) | r[4];
+    // to the screen coordinates of the display rotation (TFT_eSPI ST7796: 1 = MV, 2 = MY, 3 = MX MY MV)
+    switch (DISPLAY_ROTATION) {
+    case 1: x = ry; y = TFT_WIDTH - 1 - rx; break;
+    case 2: x = TFT_WIDTH - 1 - rx; y = TFT_HEIGHT - 1 - ry; break;
+    case 3: x = TFT_HEIGHT - 1 - ry; y = rx; break;
+    default: x = rx; y = ry; break;
+    }
+#if DISPLAY_ROTATION % 2 == 1
+    const int w = TFT_HEIGHT, h = TFT_WIDTH;
+#else
+    const int w = TFT_WIDTH, h = TFT_HEIGHT;
+#endif
 #ifdef TOUCH_FLIP_X
-    x = TFT_WIDTH - 1 - x;
+    x = w - 1 - x;
 #endif
 #ifdef TOUCH_FLIP_Y
-    y = TFT_HEIGHT - 1 - y;
+    y = h - 1 - y;
 #endif
     return TOUCH_DOWN;
 }

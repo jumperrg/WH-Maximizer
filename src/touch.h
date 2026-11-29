@@ -6,5 +6,6 @@
 
 void touchBegin ();
 // call every loop; returns true once per touch (finger down), with its screen coordinates
-// (TOUCH_FLIP_X / TOUCH_FLIP_Y in platformio.ini if the touch panel is mirrored against the display)
+// The coordinates follow DISPLAY_ROTATION (the panel reports them in rotation 0);
+// TOUCH_FLIP_X / TOUCH_FLIP_Y in platformio.ini mirror them afterwards, for a panel that is mounted differently.
 bool touchPressed (int &x, int &y);

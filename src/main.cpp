@@ -208,6 +208,14 @@ void selectPreset (int step) {
 }
 
 void touchPressedAt (int x, int y) {
+    if (int step = displayTempoStepAt (x, y)) {
+        Serial.printf ("touch %d, %d (tempo %s)\n", x, y, step > 0 ? "up" : "down");
+        if (tempoClock ())
+            Serial.println ("the tempo follows the MIDI clock");
+        else
+            tempoSetBpm (roundf (tempoBpm ()) + step); // whole BPM
+        return;
+    }
     if (displayTapAt (x, y)) {
         Serial.printf ("touch %d, %d (tap)\n", x, y);
         tempoTap ();
@@ -237,12 +245,24 @@ String presetText () {
     return "P" + String (number) + " " + name;
 }
 
+// what a button does: its sequence, "TAP", "" when it is not mapped
+String buttonLabel (const char *button) {
+    const char *seq = configButtonSequence (button);
+    if (seq == nullptr)
+        return "";
+    if (strcmp (seq, TAP_BUTTON_NAME) == 0)
+        return "TAP";
+    String label = seq;
+    return label.length () > PRESET_NAME_MAX ? label.substring (0, PRESET_NAME_MAX) : label;
+}
+
 void updateStatus () {
     static unsigned long last = 0;
     if (millis () - last < STATUS_UPDATE_MS)
         return;
     last = millis ();
     displaySetStatus (wifiStatusText (), presetText ());
+    displaySetButtonLabels (buttonLabel ("left"), buttonLabel ("right"));
 }
 
 // ---------- main ----------
